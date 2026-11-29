@@ -10,9 +10,14 @@ public class OracleArm : MonoBehaviour
     [SerializeField] private Transform backAttachment;
     [Tooltip("World offset from the puppet root when there is no back attachment.")]
     public Vector2 connectionOffset = new Vector2(0f, -0.17f);
-    public Vector2 AttachmentPosition => backAttachment != null
-        ? (Vector2)backAttachment.position
-        : (Vector2)puppetBody.position + connectionOffset;
+    public Vector2 AttachmentPosition
+    {
+        get
+        {
+            GetBodyPoints(out _, out Vector2 lower);
+            return lower;
+        }
+    }
 
     [Header("Rain World room frame")]
     [Tooltip("SSOracleBehavior's standard room frame, expressed in 20 px tiles.")]
@@ -41,6 +46,7 @@ public class OracleArm : MonoBehaviour
     private float[] cogTurns;
     private float[] lastCogTurns;
     private Camera mainCam;
+    private PuppetBodyGraphics bodyGraphics;
     private PuppetAnimator puppetPose;
     private bool carriageMoving;
     private float carriageGoal;
@@ -51,7 +57,6 @@ public class OracleArm : MonoBehaviour
     private float accumulator;
     private Vector2 lastUpperBody;
     private Vector2 lastLowerBody;
-    private Vector2 lastSocket;
     private Vector3? dragTarget;
 
     private const float Step = 1f / 40f;
@@ -66,7 +71,10 @@ public class OracleArm : MonoBehaviour
     {
         mainCam = Camera.main;
         if (puppetBody != null)
+        {
+            bodyGraphics = puppetBody.GetComponentInChildren<PuppetBodyGraphics>();
             puppetPose = puppetBody.GetComponent<PuppetAnimator>();
+        }
     }
 
     private void Update()
@@ -82,27 +90,26 @@ public class OracleArm : MonoBehaviour
 
         Vector3? drag = dragTarget;
         dragTarget = null;
-        Vector2 socketOffset = AttachmentPosition - (Vector2)puppetBody.position;
-        Vector2 requestedSocket = drag.HasValue ? (Vector2)drag.Value + socketOffset : AttachmentPosition;
+        GetBodyPoints(out Vector2 upperBody, out Vector2 lowerBody);
+        Vector2 socketOffset = lowerBody - (Vector2)puppetBody.position;
+        Vector2 requestedSocket = drag.HasValue ? (Vector2)drag.Value + socketOffset : lowerBody;
         // Leave a little travel in the tail constraint when a mouse drag reaches full extension.
         UpdateReach();
         float maxReach = Mathf.Max(0.01f, remainingReach[0] - 0.09f);
         float frameTime = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);
         accumulator += frameTime;
 
-        GetBodyPoints(out Vector2 upperBody, out Vector2 lowerBody);
         while (accumulator >= Step)
         {
             accumulator -= Step;
             previousTrack = currentTrackPos;
             Vector2 root = MoveCarriage(requestedSocket, maxReach, drag.HasValue);
             Vector2 stepSocket = drag.HasValue ? LimitReach(root, requestedSocket, maxReach) : requestedSocket;
-            Vector2 dragDelta = stepSocket - AttachmentPosition;
+            Vector2 dragDelta = stepSocket - lowerBody;
             float blend = 1f - accumulator / Mathf.Max(Step, frameTime);
             SimulateJoints(root,
                 Vector2.Lerp(lastUpperBody, upperBody + dragDelta, blend),
-                Vector2.Lerp(lastLowerBody, lowerBody + dragDelta, blend),
-                Vector2.Lerp(lastSocket, stepSocket, blend));
+                Vector2.Lerp(lastLowerBody, stepSocket, blend));
         }
 
         float fraction = accumulator / Step;
@@ -115,7 +122,6 @@ public class OracleArm : MonoBehaviour
             puppetBody.position = new Vector3(bodyPosition.x, bodyPosition.y, drag.Value.z);
         }
         GetBodyPoints(out lastUpperBody, out lastLowerBody);
-        lastSocket = AttachmentPosition;
         WriteRenderPose(renderRoot, fraction);
     }
 
@@ -143,18 +149,17 @@ public class OracleArm : MonoBehaviour
         System.Random random = PreviewCapture.ArmSeed is int seed ? new System.Random(seed) : new System.Random();
         Vector2 root = CarriagePivot(currentTrackPos);
         GetBodyPoints(out lastUpperBody, out lastLowerBody);
-        lastSocket = AttachmentPosition;
         for (int i = 0; i < count; i++)
         {
             positions[i] = previousPositions[i] = root;
             bendSigns[i] = random.Next(2) == 0 ? -1f : 1f;
             lastCogTurns[i] = cogTurns[i] = (float)random.NextDouble();
-            lastChords[i] = i == count - 1 ? Vector2.Distance(root, lastSocket) : 0f;
+            lastChords[i] = i == count - 1 ? Vector2.Distance(root, lastLowerBody) : 0f;
         }
 
         // Let the original all-at-the-base initial state unfold before drawing the desktop pet.
         for (int i = 0; i < 40; i++)
-            SimulateJoints(root, lastUpperBody, lastLowerBody, lastSocket);
+            SimulateJoints(root, lastUpperBody, lastLowerBody);
         Array.Copy(positions, previousPositions, count);
         Array.Copy(cogTurns, lastCogTurns, count);
         WriteRenderPose(root, 0f);
@@ -162,15 +167,20 @@ public class OracleArm : MonoBehaviour
 
     private void GetBodyPoints(out Vector2 upper, out Vector2 lower)
     {
+        // SS draws the last span into the second body chunk, under the gown.
+        if (bodyGraphics != null && bodyGraphics.TryGetBodyChunks(out upper, out lower))
+            return;
+
         Vector2 up = puppetPose != null && puppetPose.head != null && puppetPose.body != null
             ? ((Vector2)puppetPose.head.position - (Vector2)puppetPose.body.position).normalized
-            : (Vector2)puppetBody.up;
-        // The desktop's visible back socket takes the place of the original lower chunk.
-        lower = AttachmentPosition;
+            : (Vector2)(puppetBody != null ? puppetBody.up : transform.up);
+        lower = backAttachment != null ? (Vector2)backAttachment.position
+            : puppetBody != null ? (Vector2)puppetBody.position + connectionOffset
+            : (Vector2)transform.position + connectionOffset;
         upper = lower + up * (9f * GamePixel);
     }
 
-    private void SimulateJoints(Vector2 root, Vector2 upper, Vector2 lower, Vector2 socket)
+    private void SimulateJoints(Vector2 root, Vector2 upper, Vector2 lower)
     {
         int tail = positions.Length - 1;
         Array.Copy(positions, previousPositions, positions.Length);
@@ -197,11 +207,11 @@ public class OracleArm : MonoBehaviour
         // Mouse input can move the anchored body faster than the original room behavior.
         // Distribute only overextension while preserving the solver's pose within reach.
         for (int i = 1; i <= tail; i++)
-            positions[i] = KeepLinkInReach(positions[i], positions[i - 1], socket, i);
+            positions[i] = KeepLinkInReach(positions[i], positions[i - 1], lower, i);
 
         for (int i = 0; i <= tail; i++)
         {
-            float chord = Vector2.Distance(positions[i], i == tail ? socket : positions[i + 1]);
+            float chord = Vector2.Distance(positions[i], i == tail ? lower : positions[i + 1]);
             lastCogTurns[i] = cogTurns[i];
             float direction = i % 2 == 0 ? -1f : 1f;
             cogTurns[i] += (lastChords[i] - chord) / Length(i) * direction * 2f;

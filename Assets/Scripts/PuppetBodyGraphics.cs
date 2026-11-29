@@ -98,7 +98,7 @@ public sealed class PuppetBodyGraphics : MonoBehaviour
             return;
 
         GetBodyBasis(out Vector2 bodyPosition, out Vector2 bodyDirection, out Vector2 perpendicular);
-        Vector2 lowerBodyPosition = bodyPosition - bodyDirection * Pixel(BodyChunkSeparation);
+        Vector2 lowerBodyPosition = LowerBodyPosition(bodyPosition, bodyDirection);
         ComputeGownIdealPositions(bodyPosition, bodyDirection, perpendicular);
         UpdateBodyChunkSprites(bodyPosition, lowerBodyPosition);
 
@@ -314,6 +314,22 @@ public sealed class PuppetBodyGraphics : MonoBehaviour
         }
         robeMesh.colors = robeColors;
     }
+
+    public bool TryGetBodyChunks(out Vector2 upper, out Vector2 lower)
+    {
+        if (pose == null || pose.body == null)
+        {
+            upper = lower = default;
+            return false;
+        }
+
+        GetBodyBasis(out upper, out Vector2 direction, out _);
+        lower = LowerBodyPosition(upper, direction);
+        return true;
+    }
+
+    private Vector2 LowerBodyPosition(Vector2 upper, Vector2 direction) =>
+        upper - direction * Pixel(BodyChunkSeparation);
 
     private void GetBodyBasis(out Vector2 bodyPosition, out Vector2 direction, out Vector2 perpendicular)
     {
