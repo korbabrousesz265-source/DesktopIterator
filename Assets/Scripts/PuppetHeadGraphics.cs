@@ -89,6 +89,13 @@ public sealed class PuppetHeadGraphics : MonoBehaviour
 
         PrepareEyes();
         ready = true;
+
+        // The source halo is a separate projection centered behind the head.
+        // Keep it on its own renderer so its wide additive light stays behind
+        // the puppet, arm, and cable layers.
+        GameObject haloObject = new GameObject("Five Pebbles Halo");
+        haloObject.transform.SetParent(transform, false);
+        haloObject.AddComponent<OracleHaloGraphics>();
     }
 
     private void PrepareEyes()
