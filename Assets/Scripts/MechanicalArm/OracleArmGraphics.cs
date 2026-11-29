@@ -112,7 +112,6 @@ public class OracleArmGraphics : MonoBehaviour
 
         ApplyMesh(shellMesh, shellVertices, shellTriangles, baseMetalColor);
         ApplyMesh(highlightMesh, highlightVertices, highlightTriangles, highlightColor);
-        DrawTipCuff(joints[spans]);
     }
 
     private float SpanNominalPixels(int index)
@@ -131,7 +130,7 @@ public class OracleArmGraphics : MonoBehaviour
         if (mid.sqrMagnitude < 1e-8f)
             mid = new Vector2(-d1.y, d1.x);
 
-        // The original insets both ends by half of Lerp(length * 0.05, 4, 0.5).
+        // Each shell ends inside the hinge hardware, leaving the pin exposed.
         Vector2 start = joint + d1 * Pixel(Mathf.Lerp(nominalPixels * 0.05f, 4f, 0.5f));
         Vector2 end = next - d2 * Pixel(Mathf.Lerp(nominalPixels * 0.025f, 4f, 0.5f));
         float firstLength = Vector2.Distance(start, elbow);
@@ -142,19 +141,17 @@ public class OracleArmGraphics : MonoBehaviour
         Vector2 cA2 = elbow + mid * (secondLength * 0.2f);
         Vector2 cB2 = end - d2 * (secondLength * 0.2f);
 
-        DrawHalf(index, start, cA, elbow, cB, d1, num3, rows, true);
-        DrawHalf(index, elbow, cA2, end, cB2, mid, num3, rows, false);
+        DrawHalf(index, start, cA, elbow, cB, d1, mid, num3, rows, true);
+        DrawHalf(index, elbow, cA2, end, cB2, mid, d2, num3, rows, false);
     }
 
     private void DrawHalf(int index, Vector2 a, Vector2 b, Vector2 c, Vector2 d,
-        Vector2 startDirection, float num3, int rows, bool firstHalf)
+        Vector2 startDirection, Vector2 endDirection, float num3, int rows, bool firstHalf)
     {
         Vector2 previous = a;
         Vector2 previousDirection = startDirection;
         float previousWidth = 0.5f;
 
-        int shellRowStart = -1;
-        int highlightRowStart = -1;
         int previousShellRow = -1;
         int previousHighlightRow = -1;
 
@@ -173,10 +170,11 @@ public class OracleArmGraphics : MonoBehaviour
             }
 
             Vector2 point = Bezier(a, b, c, d, t);
-            Vector2 direction = BezierTangent(a, b, c, d, t);
+            Vector2 direction = t < 1f
+                ? (Bezier(a, b, c, d, (row + 1f) / (rows - 1)) - point).normalized
+                : endDirection;
             if (direction.sqrMagnitude < 1e-10f)
                 direction = previousDirection;
-            direction.Normalize();
 
             float joinWidth = num3 * (num5 + previousWidth) * 0.5f;
             Vector2 middle = (previous + point) * 0.5f;
@@ -195,11 +193,6 @@ public class OracleArmGraphics : MonoBehaviour
                 point + perp * Pixel(offset + num3 * num5 * 0.5f),
                 point + perp * Pixel(offset - num3 * num5 * 0.5f));
 
-            if (shellRowStart < 0)
-            {
-                shellRowStart = shellRow;
-                highlightRowStart = highlightRow;
-            }
             if (previousShellRow >= 0)
             {
                 Stitch(shellTriangles, previousShellRow, shellRow);
@@ -262,27 +255,6 @@ public class OracleArmGraphics : MonoBehaviour
         mesh.RecalculateBounds();
     }
 
-    private void DrawTipCuff(Vector2 tip)
-    {
-        // The cuff keeps the robe edge closed where the last link meets the puppet.
-        // It is desktop-only; the original ends on the puppet body chunk.
-        int first = shellVertices.Count;
-        Vector2 left = tip + Vector2.left * 0.027f;
-        Vector2 right = tip + Vector2.left * 0.034f;
-        shellVertices.Add(transform.InverseTransformPoint(left + new Vector2(-0.084f, -0.059f)));
-        shellVertices.Add(transform.InverseTransformPoint(left + new Vector2(-0.084f, 0.059f)));
-        shellVertices.Add(transform.InverseTransformPoint(left + new Vector2(0.084f, -0.059f)));
-        shellVertices.Add(transform.InverseTransformPoint(left + new Vector2(0.084f, 0.059f)));
-        shellVertices.Add(transform.InverseTransformPoint(right + new Vector2(-0.063f, -0.0395f)));
-        shellVertices.Add(transform.InverseTransformPoint(right + new Vector2(-0.063f, 0.0395f)));
-        shellVertices.Add(transform.InverseTransformPoint(right + new Vector2(0.063f, -0.0395f)));
-        shellVertices.Add(transform.InverseTransformPoint(right + new Vector2(0.063f, 0.0395f)));
-        shellTriangles.Add(first + 0); shellTriangles.Add(first + 1); shellTriangles.Add(first + 2);
-        shellTriangles.Add(first + 2); shellTriangles.Add(first + 1); shellTriangles.Add(first + 3);
-        shellTriangles.Add(first + 4); shellTriangles.Add(first + 5); shellTriangles.Add(first + 6);
-        shellTriangles.Add(first + 6); shellTriangles.Add(first + 5); shellTriangles.Add(first + 7);
-    }
-
     // num5(t) from ArmJointGraphics.DrawSprites.
     private static float Profile(float t)
     {
@@ -294,14 +266,10 @@ public class OracleArmGraphics : MonoBehaviour
 
     private static Vector2 Bezier(Vector2 a, Vector2 b, Vector2 c, Vector2 d, float t)
     {
-        float u = 1f - t;
-        return u * u * u * a + 3f * u * u * t * b + 3f * u * t * t * c + t * t * t * d;
-    }
-
-    private static Vector2 BezierTangent(Vector2 a, Vector2 b, Vector2 c, Vector2 d, float t)
-    {
-        float u = 1f - t;
-        return 3f * u * u * (b - a) + 6f * u * t * (c - b) + 3f * t * t * (d - c);
+        Vector2 ab = Vector2.Lerp(a, b, t);
+        Vector2 bd = Vector2.Lerp(b, d, t);
+        Vector2 dc = Vector2.Lerp(d, c, t);
+        return Vector2.Lerp(Vector2.Lerp(ab, bd, t), Vector2.Lerp(bd, dc, t), t);
     }
 
     private static Vector2 Direction(Vector2 from, Vector2 to)

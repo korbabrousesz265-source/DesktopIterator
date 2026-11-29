@@ -669,7 +669,7 @@ MonoBehaviour:
   puppetBody: {fileID: 1994669552}
   backAttachment: {fileID: 1987801201}
   connectionOffset: {x: 0, y: -0.17}
-  roomSizeInTiles: {x: 48, y: 35}
+  roomSizeInTiles: {x: 48, y: 36}
   roomPixelsPerUnit: 100
   carriageSpeed: 9
   carriagePivotInset: 0.27
@@ -679,14 +679,6 @@ MonoBehaviour:
   - 1.5
   - 0.9
   - 0.3
-  jointGravity: 1.6
-  jointDamping: 5.2
-  inverseKinematicIterations: 18
-  terrainCollisionMask:
-    serializedVersion: 2
-    m_Bits: 0
-  jointCollisionRadius: 0.12
-  joints: []
 --- !u!4 &490677116
 Transform:
   m_ObjectHideFlags: 0

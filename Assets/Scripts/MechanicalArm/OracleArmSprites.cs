@@ -85,8 +85,6 @@ public class OracleArmSprites : MonoBehaviour
         public SpriteRenderer rodFar;
         public SpriteRenderer rodTip;
         public readonly SpriteRenderer[] cogs = new SpriteRenderer[3];
-        public float lastChord = -1f;
-        public float cogRotation;
     }
 
     private void Start()
@@ -271,12 +269,9 @@ public class OracleArmSprites : MonoBehaviour
             toElbow = Vector2.up;
         toElbow.Normalize();
 
-        // The carriage bearing is centered on the same pin as the root of the shell.
-        // Keep the last bearing compact so it reads as part of the arm near the robe.
-        // Pins use the same pixel scale as the shell now that the shell is derived
-        // from the game's num3 profile; the old per-joint shrink is gone.
+        // The root bearing sits further along its shell than the other joints.
         float bearingScale = detailScale;
-        Vector2 discPos = pos + toElbow * Detail(index == 0 ? 0f : 2f);
+        Vector2 discPos = pos + toElbow * Detail(index == 0 ? 12f : 2f);
         float discScale = (7f - index * 0.5f) / 10f * bearingScale;
         PlaceSprite(visuals.disc, discPos, 0f, new Vector2(discScale, discScale));
         PlaceSprite(visuals.discBolt, discPos, 0f, Vector2.one * bearingScale);
@@ -286,20 +281,13 @@ public class OracleArmSprites : MonoBehaviour
         PlaceSprite(visuals.elbowDisc, elbow, 0f, new Vector2(elbowScale, elbowScale));
         PlaceSprite(visuals.elbowBolt, elbow, 0f, Vector2.one * detailScale);
 
-        // Update: the cogs turn with the change of the chord length.
-        float chord = Vector2.Distance(pos, next);
-        if (visuals.lastChord < 0f)
-            visuals.lastChord = chord;
-        float delta = (visuals.lastChord - chord) / Mathf.Max(0.01f, configuredLength);
-        visuals.cogRotation += delta * ((index % 2 == 0) ? -1f : 1f) * 2f;
-        visuals.lastChord = chord;
-
+        float cogRotation = oracleArm.GetCogTurns(index);
         float baseAngle = Aim(toElbow);
         float cogSizeX = (5f - index * 0.5f) * bearingScale;
         float cogSizeY = (18f - index * 2f) * bearingScale;
         for (int cog = 0; cog < 3; cog++)
         {
-            PlaceSprite(visuals.cogs[cog], discPos, baseAngle + 60f * cog + visuals.cogRotation * 360f,
+            PlaceSprite(visuals.cogs[cog], discPos, baseAngle + 60f * cog + cogRotation * 360f,
                 new Vector2(cogSizeX, cogSizeY));
         }
 
@@ -316,9 +304,7 @@ public class OracleArmSprites : MonoBehaviour
         PlaceSprite(visuals.strut, strutCenter, Aim(strutDirection),
             new Vector2(strutScaleX * detailScale, strutScaleY));
 
-        // pixel rod from the elbow towards the 80% point, fixed length = span / 4.
-        // The desktop shell is a cubic that pulls away from the chord near the
-        // elbow, so the rod is trimmed to stay under the plates.
+        // The rod runs from the elbow towards the 80% point of the chord.
         float smallArmLength = configuredLength / 4f;
         Vector2 rodGuide = Vector2.Lerp(pos, next, 0.8f);
         Vector2 rodDirection = rodGuide - elbow;
@@ -326,8 +312,7 @@ public class OracleArmSprites : MonoBehaviour
             rodDirection = toElbow;
         float guideDistance = rodDirection.magnitude;
         rodDirection /= Mathf.Max(0.0001f, guideDistance);
-        // No trim: the original rod keeps its fixed L/4 and may stick out of the shell.
-        float rodWidth = (index == 0 ? 2f : 1.4f) * detailScale;
+        float rodWidth = (index == 0 ? 2f : 1f) * detailScale;
         Vector2 rodCenter = elbow + rodDirection * (smallArmLength * 0.5f);
         PlaceSprite(visuals.rodNear, rodCenter, Aim(rodDirection),
             new Vector2(rodWidth, smallArmLength * pixelsPerUnit));
@@ -338,7 +323,6 @@ public class OracleArmSprites : MonoBehaviour
             farDirection = -toElbow;
         float farDistance = farDirection.magnitude;
         farDirection /= Mathf.Max(0.0001f, farDistance);
-        // Keep the rod end inside the second curved shell and its elbow cap.
         float farLength = farDistance + Detail(10f);
         PlaceSprite(visuals.rodFar, next + farDirection * (farLength * 0.5f), Aim(farDirection),
             new Vector2(rodWidth, farLength * pixelsPerUnit));

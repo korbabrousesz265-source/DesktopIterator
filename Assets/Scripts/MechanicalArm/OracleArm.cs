@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 // Read the animated torso in Update before the arm and cable render in LateUpdate.
@@ -15,64 +16,57 @@ public class OracleArm : MonoBehaviour
 
     [Header("Rain World room frame")]
     [Tooltip("SSOracleBehavior's standard room frame, expressed in 20 px tiles.")]
-    public Vector2Int roomSizeInTiles = new Vector2Int(48, 35);
+    public Vector2Int roomSizeInTiles = new Vector2Int(48, 36);
     public float roomPixelsPerUnit = 100f;
     [Tooltip("Carriage speed along the edge in world units per second.")]
     [Min(0.1f)] public float carriageSpeed = 9f;
     [SerializeField, Min(0f)] private float carriagePivotInset = 0.27f;
     public float currentTrackPos = 2.5f;
-    public Vector2 CarriageContact => FramePosition(currentTrackPos);
+    public float RenderTrackPosition => renderTrack;
+    public Vector2 CarriageContact => FramePosition(renderTrack);
 
     [Header("Extended span lengths")]
     public float[] segmentLengths = { 3f, 1.5f, 0.9f, 0.3f };
-    public float jointGravity = 1.6f;
-    public float jointDamping = 5.2f;
-    public int inverseKinematicIterations = 18;
-    public LayerMask terrainCollisionMask;
-    public float jointCollisionRadius = 0.12f;
-
-    // The carriage pivot, three animated joints and the puppet socket.
-    [HideInInspector] public Vector3[] joints;
+    // Four simulated joints plus the render socket. All consumers use this render pose.
+    public Vector3[] joints { get; private set; }
     public Vector2[] Elbows { get; private set; }
 
     private readonly Vector2[] cornerPositions = new Vector2[4];
-    private Vector2[] solvedPositions;
-    private Vector2[] preSolvePositions;
-    private Vector2[] jointVelocities;
-    private float[] spanLengths;
+    private Vector2[] positions;
+    private Vector2[] previousPositions;
+    private Vector2[] velocities;
+    private float[] remainingReach;
+    private float[] bendSigns;
+    private float[] lastChords;
+    private float[] cogTurns;
+    private float[] lastCogTurns;
     private Camera mainCam;
-    private bool initialized;
+    private PuppetAnimator puppetPose;
     private bool carriageMoving;
     private float carriageGoal;
     private float candidateTrack;
     private float candidateAge;
+    private float previousTrack;
+    private float renderTrack;
+    private float accumulator;
+    private Vector2 lastUpperBody;
+    private Vector2 lastLowerBody;
+    private Vector2 lastSocket;
     private Vector3? dragTarget;
-    private readonly Collider2D[] collisionBuffer = new Collider2D[8];
 
+    private const float Step = 1f / 40f;
     private const float BaseGoalDwell = 0.18f;
     private const float BaseGoalTolerance = 0.30f;
     private const float BaseStartDistance = 1.45f;
     private const float BaseStopDistance = 0.22f;
-    private const float FoldedSpanRatio = 0.74f;
-    private const float ExtensionSlack = 0.30f;
+
+    private float GamePixel => 1f / Mathf.Max(1f, roomPixelsPerUnit);
 
     private void Start()
     {
         mainCam = Camera.main;
-        if (puppetBody == null || segmentLengths == null || segmentLengths.Length == 0)
-            return;
-
-        AllocateChain();
-        RefreshRoomFrame();
-
-        currentTrackPos = ClosestTrackPosition(AttachmentPosition);
-        candidateTrack = currentTrackPos;
-        carriageGoal = currentTrackPos;
-        Vector2 root = CarriagePivot(currentTrackPos);
-        Vector2 target = AttachmentPosition;
-        InitializeChain(root, target);
-        SolveArm(root, target, 0f);
-        initialized = true;
+        if (puppetBody != null)
+            puppetPose = puppetBody.GetComponent<PuppetAnimator>();
     }
 
     private void Update()
@@ -82,55 +76,214 @@ public class OracleArm : MonoBehaviour
 
         if (mainCam == null)
             mainCam = Camera.main;
-
         RefreshRoomFrame();
-        if (joints == null || joints.Length != segmentLengths.Length + 1)
-        {
-            AllocateChain();
-            initialized = false;
-        }
-
-        Vector2 target = AttachmentPosition;
-        if (!initialized)
-        {
-            currentTrackPos = ClosestTrackPosition(target);
-            candidateTrack = currentTrackPos;
-            carriageGoal = currentTrackPos;
-            candidateAge = 0f;
-            carriageMoving = false;
-            InitializeChain(CarriagePivot(currentTrackPos), target);
-            initialized = true;
-        }
+        if (positions == null || positions.Length != segmentLengths.Length)
+            InitializeChain();
 
         Vector3? drag = dragTarget;
         dragTarget = null;
-        // Preserve the current torso pose when translating the puppet to the drag target.
-        Vector2 attachmentOffset = target - (Vector2)puppetBody.position;
-        Vector2 requestedTip = drag.HasValue ? (Vector2)drag.Value + attachmentOffset : target;
-        float maxReach = Mathf.Max(0.01f, TotalLength() - 0.018f);
-        float minReach = Mathf.Min(maxReach, MinimumLength() + 0.005f);
-        Vector2 root = MoveCarriage(requestedTip, maxReach, minReach, drag.HasValue);
+        Vector2 socketOffset = AttachmentPosition - (Vector2)puppetBody.position;
+        Vector2 requestedSocket = drag.HasValue ? (Vector2)drag.Value + socketOffset : AttachmentPosition;
+        // Leave a little travel in the tail constraint when a mouse drag reaches full extension.
+        UpdateReach();
+        float maxReach = Mathf.Max(0.01f, remainingReach[0] - 0.09f);
+        float frameTime = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);
+        accumulator += frameTime;
+
+        GetBodyPoints(out Vector2 upperBody, out Vector2 lowerBody);
+        while (accumulator >= Step)
+        {
+            accumulator -= Step;
+            previousTrack = currentTrackPos;
+            Vector2 root = MoveCarriage(requestedSocket, maxReach, drag.HasValue);
+            Vector2 stepSocket = drag.HasValue ? LimitReach(root, requestedSocket, maxReach) : requestedSocket;
+            Vector2 dragDelta = stepSocket - AttachmentPosition;
+            float blend = 1f - accumulator / Mathf.Max(Step, frameTime);
+            SimulateJoints(root,
+                Vector2.Lerp(lastUpperBody, upperBody + dragDelta, blend),
+                Vector2.Lerp(lastLowerBody, lowerBody + dragDelta, blend),
+                Vector2.Lerp(lastSocket, stepSocket, blend));
+        }
+
+        float fraction = accumulator / Step;
+        renderTrack = MoveOnTrack(previousTrack, currentTrackPos,
+            Mathf.Abs(TrackDelta(previousTrack, currentTrackPos)) * fraction);
+        Vector2 renderRoot = CarriagePivot(renderTrack);
         if (drag.HasValue)
         {
-            target = LimitReach(root, requestedTip, minReach, maxReach);
-            Vector2 bodyPosition = target - attachmentOffset;
+            Vector2 bodyPosition = LimitReach(renderRoot, requestedSocket, maxReach) - socketOffset;
             puppetBody.position = new Vector3(bodyPosition.x, bodyPosition.y, drag.Value.z);
         }
-        SolveArm(root, target, Time.deltaTime);
+        GetBodyPoints(out lastUpperBody, out lastLowerBody);
+        lastSocket = AttachmentPosition;
+        WriteRenderPose(renderRoot, fraction);
     }
 
-    private void AllocateChain()
+    private void InitializeChain()
     {
-        int linkCount = segmentLengths.Length;
-        joints = new Vector3[linkCount + 1];
-        solvedPositions = new Vector2[linkCount + 1];
-        preSolvePositions = new Vector2[linkCount + 1];
-        jointVelocities = new Vector2[linkCount + 1];
-        spanLengths = new float[linkCount];
-        Elbows = new Vector2[linkCount];
+        int count = segmentLengths.Length;
+        positions = new Vector2[count];
+        previousPositions = new Vector2[count];
+        velocities = new Vector2[count];
+        remainingReach = new float[count];
+        bendSigns = new float[count];
+        cogTurns = new float[count];
+        lastCogTurns = new float[count];
+        lastChords = new float[count];
+        joints = new Vector3[count + 1];
+        Elbows = new Vector2[count];
+
+        UpdateReach();
+        currentTrackPos = ClosestTrackPosition(AttachmentPosition);
+        previousTrack = renderTrack = candidateTrack = carriageGoal = currentTrackPos;
+        candidateAge = accumulator = 0f;
+        carriageMoving = false;
+
+        // PreviewCapture can set a seed without changing the random state used by the pet.
+        System.Random random = PreviewCapture.ArmSeed is int seed ? new System.Random(seed) : new System.Random();
+        Vector2 root = CarriagePivot(currentTrackPos);
+        GetBodyPoints(out lastUpperBody, out lastLowerBody);
+        lastSocket = AttachmentPosition;
+        for (int i = 0; i < count; i++)
+        {
+            positions[i] = previousPositions[i] = root;
+            bendSigns[i] = random.Next(2) == 0 ? -1f : 1f;
+            lastCogTurns[i] = cogTurns[i] = (float)random.NextDouble();
+            lastChords[i] = i == count - 1 ? Vector2.Distance(root, lastSocket) : 0f;
+        }
+
+        // Let the original all-at-the-base initial state unfold before drawing the desktop pet.
+        for (int i = 0; i < 40; i++)
+            SimulateJoints(root, lastUpperBody, lastLowerBody, lastSocket);
+        Array.Copy(positions, previousPositions, count);
+        Array.Copy(cogTurns, lastCogTurns, count);
+        WriteRenderPose(root, 0f);
     }
 
-    private Vector2 MoveCarriage(Vector2 target, float maxReach, float minReach, bool dragging)
+    private void GetBodyPoints(out Vector2 upper, out Vector2 lower)
+    {
+        Vector2 up = puppetPose != null && puppetPose.head != null && puppetPose.body != null
+            ? ((Vector2)puppetPose.head.position - (Vector2)puppetPose.body.position).normalized
+            : (Vector2)puppetBody.up;
+        // The desktop's visible back socket takes the place of the original lower chunk.
+        lower = AttachmentPosition;
+        upper = lower + up * (9f * GamePixel);
+    }
+
+    private void SimulateJoints(Vector2 root, Vector2 upper, Vector2 lower, Vector2 socket)
+    {
+        int tail = positions.Length - 1;
+        Array.Copy(positions, previousPositions, positions.Length);
+        for (int i = 0; i <= tail; i++)
+        {
+            positions[i] += velocities[i];
+            velocities[i] *= 0.7f;
+            if (i == 0)
+                positions[i] = root;
+
+            if (i > 0 && i < tail)
+            {
+                if (i == 1 && (carriageMoving || RoomTileIsSolid(SolveElbow(0, positions[0], positions[1]))))
+                    SteerFirstJoint();
+                ResolveRoomCollision(ref positions[i], ref velocities[i]);
+            }
+
+            if (i < tail)
+                ApplySpanConstraint(i, tail);
+            else if (i > 0)
+                TetherTail(i, upper, lower);
+        }
+
+        // Mouse input can move the anchored body faster than the original room behavior.
+        // Distribute only overextension while preserving the solver's pose within reach.
+        for (int i = 1; i <= tail; i++)
+            positions[i] = KeepLinkInReach(positions[i], positions[i - 1], socket, i);
+
+        for (int i = 0; i <= tail; i++)
+        {
+            float chord = Vector2.Distance(positions[i], i == tail ? socket : positions[i + 1]);
+            lastCogTurns[i] = cogTurns[i];
+            float direction = i % 2 == 0 ? -1f : 1f;
+            cogTurns[i] += (lastChords[i] - chord) / Length(i) * direction * 2f;
+            lastChords[i] = chord;
+        }
+    }
+
+    private void SteerFirstJoint()
+    {
+        Vector2 anchor = positions[0];
+        Vector2 next = positions[2];
+        Vector2 preferred = InverseKinematic(anchor, next, Length(0), Length(1), bendSigns[1]);
+        Vector2 other = InverseKinematic(anchor, next, Length(0), Length(1), -bendSigns[1]);
+        int score = BendCollisionScore(anchor, preferred);
+        if (score > BendCollisionScore(anchor, other))
+            bendSigns[1] = -bendSigns[1];
+        else if (score == 0)
+            velocities[1] += Vector2.ClampMagnitude(preferred - positions[1], 100f * GamePixel) * 0.018f;
+    }
+
+    private int BendCollisionScore(Vector2 anchor, Vector2 joint)
+    {
+        int score = RoomTileIsSolid(joint) ? 10 : 0;
+        Vector2 elbow = SolveElbow(0, anchor, Vector2.Lerp(joint, anchor, 0.2f));
+        return score + (RoomTileIsSolid(elbow) ? 1 : 0);
+    }
+
+    private void ApplySpanConstraint(int index, int tail)
+    {
+        Vector2 difference = positions[index + 1] - positions[index];
+        float distance = difference.magnitude;
+        Vector2 direction = distance > 0.00001f ? difference / distance : Vector2.zero;
+        float minimumRatio = 0.5f;
+        if (index > 0)
+        {
+            Vector2 previous = (positions[index] - positions[index - 1]).normalized;
+            minimumRatio = Mathf.Lerp(1f, 0.2f, (Vector2.Dot(previous, direction) + 1f) * 0.5f);
+        }
+
+        float length = Length(index);
+        float constrained = Mathf.Clamp(distance, length * minimumRatio, length);
+        float weight = index == 0 ? 0f : index == tail - 1 ? 1f : 0.5f;
+        Vector2 correction = direction * (distance - constrained);
+        positions[index] += correction * weight;
+        velocities[index] += correction * weight;
+        velocities[index + 1] -= correction * (1f - weight);
+    }
+
+    private void TetherTail(int index, Vector2 upper, Vector2 lower)
+    {
+        float length = Length(index);
+        Vector2 up = (upper - lower).normalized;
+        Vector2 target = lower - up * (length * 0.5f)
+            + (positions[index] - lower).normalized * (length * 0.5f);
+        Vector2 attraction = Vector2.ClampMagnitude(target - positions[index], 50f * GamePixel) * 0.024f;
+        positions[index] += attraction;
+        velocities[index] += attraction;
+
+        Vector2 outward = (positions[index] - upper).normalized;
+        Vector2 correction = upper + (outward == Vector2.zero ? -up : outward) * length - positions[index];
+        positions[index] += correction;
+        velocities[index] += correction;
+    }
+
+    private void WriteRenderPose(Vector2 root, float blend)
+    {
+        joints[0] = root;
+        Vector2 socket = AttachmentPosition;
+        for (int i = 1; i < positions.Length; i++)
+        {
+            Vector2 position = Vector2.Lerp(previousPositions[i], positions[i], blend);
+            joints[i] = KeepLinkInReach(position, joints[i - 1], socket, i);
+        }
+        joints[positions.Length] = socket;
+        for (int i = 0; i < Elbows.Length; i++)
+            Elbows[i] = SolveElbow(i, joints[i], joints[i + 1]);
+    }
+
+    public float GetCogTurns(int index) =>
+        Mathf.Lerp(lastCogTurns[index], cogTurns[index], accumulator / Step);
+
+    private Vector2 MoveCarriage(Vector2 target, float maxReach, bool dragging)
     {
         Vector2 root = CarriagePivot(currentTrackPos);
         float distance = Vector2.Distance(root, target);
@@ -143,7 +296,7 @@ public class OracleArm : MonoBehaviour
         }
         else
         {
-            candidateAge = Mathf.Min(BaseGoalDwell, candidateAge + Time.deltaTime);
+            candidateAge = Mathf.Min(BaseGoalDwell, candidateAge + Step);
         }
 
         // Hold the base during small pose changes or a flick across the rail.
@@ -167,7 +320,7 @@ public class OracleArm : MonoBehaviour
         {
             // The viewport or the puppet may be repositioned from outside the
             // drag loop. Recover the attachment in the new frame.
-            currentTrackPos = goal;
+            previousTrack = currentTrackPos = goal;
             carriageGoal = goal;
             carriageMoving = false;
             return CarriagePivot(goal);
@@ -176,10 +329,10 @@ public class OracleArm : MonoBehaviour
         if (!carriageMoving)
             return root;
 
-        float nextTrack = MoveOnTrack(currentTrackPos, carriageGoal, carriageSpeed * Time.deltaTime);
+        float nextTrack = MoveOnTrack(currentTrackPos, carriageGoal, carriageSpeed * Step);
         Vector2 nextRoot = CarriagePivot(nextTrack);
         float nextDistance = Vector2.Distance(nextRoot, target);
-        if (!dragging && (nextDistance > maxReach + 0.001f || nextDistance < minReach))
+        if (!dragging && nextDistance > maxReach + 0.001f)
         {
             carriageMoving = false;
             return root;
@@ -218,247 +371,114 @@ public class OracleArm : MonoBehaviour
         cornerPositions[3] = roomCenter + new Vector2(10.5f, 3.5f) * tileSize;
     }
 
-    private void InitializeChain(Vector2 root, Vector2 target)
-    {
-        Vector2 direction = target - root;
-        if (direction.sqrMagnitude < 0.0001f)
-            direction = Vector2.up;
-        direction.Normalize();
-        Vector2 bend = new Vector2(-direction.y, direction.x);
-        if (Vector2.Dot(bend, Vector2.down) < 0f)
-            bend = -bend;
-
-        float totalLength = TotalLength();
-        for (int i = 0; i < solvedPositions.Length; i++)
-        {
-            float t = i / (float)(solvedPositions.Length - 1);
-            solvedPositions[i] = Vector2.Lerp(root, target, t) +
-                bend * (Mathf.Sin(t * Mathf.PI) * Mathf.Min(0.45f, totalLength * 0.08f));
-            jointVelocities[i] = Vector2.zero;
-        }
-
-        solvedPositions[0] = root;
-        solvedPositions[solvedPositions.Length - 1] = target;
-        for (int i = 0; i < joints.Length; i++)
-            joints[i] = solvedPositions[i];
-    }
-
-    private void SolveArm(Vector2 root, Vector2 target, float dt)
-    {
-        int pointCount = solvedPositions.Length;
-        if (pointCount < 2)
-            return;
-
-        dt = Mathf.Clamp(dt, 0f, 1f / 20f);
-        for (int i = 0; i < pointCount; i++)
-            preSolvePositions[i] = solvedPositions[i];
-
-        for (int i = 1; i < pointCount - 1; i++)
-        {
-            jointVelocities[i] += Vector2.down * jointGravity * dt;
-            jointVelocities[i] *= Mathf.Exp(-jointDamping * dt);
-            solvedPositions[i] += jointVelocities[i] * dt;
-        }
-
-        Vector2 rootToTarget = target - root;
-        float totalLength = PrepareSpanLengths(rootToTarget.magnitude);
-        if (rootToTarget.magnitude >= totalLength)
-        {
-            Vector2 direction = rootToTarget.sqrMagnitude < 0.0001f ? Vector2.down : rootToTarget.normalized;
-            solvedPositions[0] = root;
-            for (int i = 0; i < segmentLengths.Length; i++)
-                solvedPositions[i + 1] = solvedPositions[i] + direction * spanLengths[i];
-        }
-        else
-        {
-            int iterations = Mathf.Max(inverseKinematicIterations, 64);
-            for (int iteration = 0; iteration < iterations; iteration++)
-            {
-                solvedPositions[pointCount - 1] = target;
-                for (int i = pointCount - 2; i >= 0; i--)
-                {
-                    Vector2 direction = solvedPositions[i] - solvedPositions[i + 1];
-                    if (direction.sqrMagnitude < 0.0001f)
-                        direction = Vector2.left;
-                    solvedPositions[i] = solvedPositions[i + 1] +
-                        direction.normalized * spanLengths[i];
-                }
-
-                solvedPositions[0] = root;
-                for (int i = 0; i < pointCount - 1; i++)
-                {
-                    Vector2 direction = solvedPositions[i + 1] - solvedPositions[i];
-                    if (direction.sqrMagnitude < 0.0001f)
-                        direction = Vector2.down;
-                    solvedPositions[i + 1] = solvedPositions[i] +
-                        direction.normalized * spanLengths[i];
-                }
-
-                for (int i = 1; i < pointCount - 1; i++)
-                    solvedPositions[i] = ResolveTerrainCollision(solvedPositions[i]);
-                if (Vector2.Distance(solvedPositions[pointCount - 1], target) < 0.0001f)
-                    break;
-            }
-
-            if (terrainCollisionMask.value == 0 &&
-                Vector2.Distance(solvedPositions[pointCount - 1], target) > 0.0001f)
-                CloseChain(root, target);
-        }
-
-        for (int i = 0; i < pointCount; i++)
-        {
-            if (dt > 0f && i > 0 && i < pointCount - 1)
-                jointVelocities[i] = Vector2.ClampMagnitude((solvedPositions[i] - preSolvePositions[i]) / dt, 8f);
-            joints[i] = new Vector3(solvedPositions[i].x, solvedPositions[i].y, 0f);
-        }
-        for (int i = 0; i < Elbows.Length; i++)
-            Elbows[i] = SolveElbow(i, solvedPositions[i], solvedPositions[i + 1]);
-    }
-
-    private float PrepareSpanLengths(float distance)
-    {
-        float extended = TotalLength();
-        float travel = Mathf.Clamp(distance + ExtensionSlack, extended * FoldedSpanRatio, extended);
-        if (spanLengths.Length == 1)
-            travel = Mathf.Clamp(distance, 0.001f, extended);
-
-        // The solver joins the main pivots by chords. The two pieces between
-        // each pair of pivots keep their lengths as their shared elbow folds.
-        float ratio = travel / extended;
-        for (int i = 0; i < spanLengths.Length; i++)
-            spanLengths[i] = Mathf.Max(0.01f, segmentLengths[i]) * ratio;
-        return travel;
-    }
-
-    private float GetFirstPieceLength(int span)
-    {
-        float proportion = span == segmentLengths.Length - 1 ? 0.5f : 2f / 3f;
-        return Mathf.Max(0.01f, segmentLengths[span]) * proportion;
-    }
-
-    // Oracle.OracleArm.Joint.ElbowPos: the bend is solved from the far pivot with
-    // bones of L/3 (tip side) and 2L/3 (joint side), L/3 and L/3 for the last span,
-    // and Custom.InverseKinematic clamps the cosine to [0.2, 0.98] so the joint keeps
-    // a visible bend even when the chord is straight.
     private Vector2 SolveElbow(int span, Vector2 start, Vector2 end)
     {
-        float length = Mathf.Max(0.01f, segmentLengths[span]);
-        float tipBone = length / 3f;
-        float jointBone = span == segmentLengths.Length - 1 ? length / 3f : 2f * length / 3f;
-        Vector2 chord = end - start;
-        float distance = chord.magnitude;
-        if (distance < 0.00001f)
-            return end + Vector2.up * tipBone;
-
-        float cosine = Mathf.Clamp((distance * distance + tipBone * tipBone - jointBone * jointBone)
-            / (2f * distance * tipBone), 0.2f, 0.98f);
-        float bend = Mathf.Acos(cosine) * ((span % 2 == 0) ? 1f : -1f);
-        // Custom.VecToDeg measures clockwise from +Y; DegToVec is its inverse.
-        float bearing = Mathf.Atan2(chord.x, chord.y) + bend;
-        return end + new Vector2(Mathf.Sin(bearing), Mathf.Cos(bearing)) * tipBone;
+        float piece = Length(span) / 3f;
+        float innerPiece = span == segmentLengths.Length - 1 ? piece : 2f * piece;
+        return InverseKinematic(end, start, piece, innerPiece, span % 2 == 0 ? 1f : -1f);
     }
 
-    private void CloseChain(Vector2 root, Vector2 target)
+    private static Vector2 InverseKinematic(Vector2 start, Vector2 target, float first, float second, float sign)
     {
-        Vector2 current = root;
-        for (int i = 0; i < segmentLengths.Length - 1; i++)
+        Vector2 delta = target - start;
+        float distance = Mathf.Max(delta.magnitude, 0.00001f);
+        float cosine = (distance * distance + first * first - second * second) / (2f * distance * first);
+        float angle = Mathf.Atan2(delta.x, delta.y) + Mathf.Acos(Mathf.Clamp(cosine, 0.2f, 0.98f)) * sign;
+        return start + new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * first;
+    }
+
+    private float Length(int index) => Mathf.Max(0.01f, segmentLengths[index]);
+
+    private void UpdateReach()
+    {
+        float reach = 0f;
+        for (int i = remainingReach.Length - 1; i >= 0; i--)
         {
-            float length = spanLengths[i];
-            float remaining = 0f;
-            float longest = 0f;
-            for (int j = i + 1; j < segmentLengths.Length; j++)
-            {
-                float nextLength = spanLengths[j];
-                remaining += nextLength;
-                longest = Mathf.Max(longest, nextLength);
-            }
-
-            Vector2 preferred = (solvedPositions[i + 1] - current).normalized;
-            Vector2 toTarget = target - current;
-            float distance = toTarget.magnitude;
-            Vector2 direction = preferred.sqrMagnitude > 0f ? preferred : Vector2.down;
-            if (distance > 0.00001f)
-            {
-                // Limit the angle so the following links can still reach the tip.
-                float minimum = Mathf.Max(0f, 2f * longest - remaining);
-                float lengthSquares = distance * distance + length * length;
-                float denominator = 2f * distance * length;
-                float minCosine = Mathf.Clamp((lengthSquares - remaining * remaining) / denominator, -1f, 1f);
-                float maxCosine = Mathf.Clamp((lengthSquares - minimum * minimum) / denominator, -1f, 1f);
-                Vector2 axis = toTarget / distance;
-                Vector2 normal = new Vector2(-axis.y, axis.x);
-                float cosine = Mathf.Clamp(Vector2.Dot(direction, axis), minCosine, maxCosine);
-                float sine = Mathf.Sqrt(Mathf.Max(0f, 1f - cosine * cosine));
-                direction = axis * cosine + normal * (sine * Mathf.Sign(Vector2.Dot(direction, normal)));
-            }
-
-            current += direction * length;
-            solvedPositions[i + 1] = current;
+            reach += Length(i);
+            remainingReach[i] = reach;
         }
-
-        float lastLength = spanLengths[spanLengths.Length - 1];
-        solvedPositions[solvedPositions.Length - 1] = Vector2.MoveTowards(current, target, lastLength);
     }
 
-    private Vector2 ResolveTerrainCollision(Vector2 point)
+    private Vector2 KeepLinkInReach(Vector2 point, Vector2 upstream, Vector2 socket, int index)
     {
-        if (terrainCollisionMask.value == 0 || jointCollisionRadius <= 0f)
+        float link = Length(index - 1);
+        float remaining = remainingReach[index];
+        Vector2 fromUpstream = point - upstream;
+        Vector2 fromSocket = point - socket;
+        if (fromUpstream.sqrMagnitude <= link * link && fromSocket.sqrMagnitude <= remaining * remaining)
             return point;
 
-        int hitCount = Physics2D.OverlapCircleNonAlloc(point, jointCollisionRadius,
-            collisionBuffer, terrainCollisionMask);
-        for (int hitIndex = 0; hitIndex < hitCount; hitIndex++)
-        {
-            Collider2D hit = collisionBuffer[hitIndex];
-            if (hit == null || IsPuppetCollider(hit))
-                continue;
+        // Find the closest admissible point in the two reach disks.
+        Vector2 limited = upstream + Vector2.ClampMagnitude(fromUpstream, link);
+        if ((limited - socket).sqrMagnitude <= remaining * remaining)
+            return limited;
 
-            Vector2 closest = hit.ClosestPoint(point);
-            Vector2 outward = point - closest;
-            if (outward.sqrMagnitude < 0.000001f)
-                outward = point - (Vector2)hit.bounds.center;
-            if (outward.sqrMagnitude < 0.000001f)
-                outward = Vector2.up;
-            point = closest + outward.normalized * jointCollisionRadius;
-        }
-        return point;
+        limited = socket + Vector2.ClampMagnitude(fromSocket, remaining);
+        if ((limited - upstream).sqrMagnitude <= link * link)
+            return limited;
+
+        Vector2 span = socket - upstream;
+        float distance = span.magnitude;
+        if (distance < 0.00001f)
+            return upstream + Vector2.ClampMagnitude(fromUpstream, Mathf.Min(link, remaining));
+        Vector2 direction = span / distance;
+        float along = (distance * distance + link * link - remaining * remaining) / (2f * distance);
+        along = Mathf.Clamp(along, -link, link);
+        Vector2 normal = new Vector2(-direction.y, direction.x);
+        float height = Mathf.Sqrt(Mathf.Max(0f, link * link - along * along));
+        return upstream + direction * along + normal * (height * Mathf.Sign(Vector2.Dot(fromUpstream, normal)));
     }
 
-    private bool IsPuppetCollider(Collider2D collider)
+    private static Vector2 LimitReach(Vector2 root, Vector2 target, float maximum)
     {
-        if (puppetBody == null)
-            return false;
-        Transform colliderTransform = collider.transform;
-        return colliderTransform == puppetBody || colliderTransform.IsChildOf(puppetBody);
+        return root + Vector2.ClampMagnitude(target - root, maximum);
     }
 
-    private float TotalLength()
+    // SS_AI tiles x=10..38, y=3..31 occupy the viewport. The eight corner slopes
+    // form four diagonal faces, two tiles long. The ceiling shortcuts end at the viewport.
+    private Vector2 ToRoomTiles(Vector2 point)
     {
-        float total = 0f;
-        for (int i = 0; i < segmentLengths.Length; i++)
-            total += Mathf.Max(0.01f, segmentLengths[i]);
-        return total;
+        Vector2 bottomLeft = cornerPositions[3];
+        Vector2 size = cornerPositions[1] - bottomLeft;
+        return new Vector2((point.x - bottomLeft.x) * 29f / size.x, (point.y - bottomLeft.y) * 29f / size.y);
     }
 
-    private float MinimumLength()
+    private bool RoomTileIsSolid(Vector2 point)
     {
-        if (segmentLengths.Length == 1)
-            return 0f;
+        Vector2 tile = ToRoomTiles(point);
+        if (tile.x < 0f || tile.x >= 29f || tile.y < 0f || tile.y >= 29f)
+            return true;
 
-        float longest = 0f;
-        foreach (float length in segmentLengths)
-            longest = Mathf.Max(longest, length);
-        return Mathf.Max(0f, (2f * longest - TotalLength()) * FoldedSpanRatio);
+        // Solid corner tiles (10,3), (38,3), (10,31), (38,31). Slope tiles
+        // themselves are not Solid in Room.GetTile.
+        return (tile.x < 1f || tile.x >= 28f) && (tile.y < 1f || tile.y >= 28f);
     }
 
-    private static Vector2 LimitReach(Vector2 root, Vector2 target, float minimum, float maximum)
+    private void ResolveRoomCollision(ref Vector2 point, ref Vector2 velocity)
     {
-        Vector2 delta = target - root;
-        float distance = delta.magnitude;
-        if (distance >= minimum && distance <= maximum)
-            return target;
-        Vector2 direction = distance > 0.00001f ? delta / distance : Vector2.up;
-        return root + direction * Mathf.Clamp(distance, minimum, maximum);
+        Vector2 bottomLeft = cornerPositions[3];
+        Vector2 topRight = cornerPositions[1];
+        float radius = GamePixel;
+        float y = Mathf.Clamp(point.y, bottomLeft.y + radius, topRight.y - radius);
+        if (point.y != y)
+            velocity.y = 0f;
+        float x = Mathf.Clamp(point.x, bottomLeft.x + radius, topRight.x - radius);
+        if (point.x != x)
+            velocity.x = 0f;
+        point = new Vector2(x, y);
+
+        Vector2 tile = ToRoomTiles(point);
+        bool left = tile.x < 14.5f;
+        bool bottom = tile.y < 14.5f;
+        float cornerX = left ? tile.x : 29f - tile.x;
+        float cornerY = bottom ? tile.y : 29f - tile.y;
+        if (cornerX + cornerY >= 2f)
+            return;
+
+        float worldY = (2f - cornerX - cornerY) * (topRight.y - bottomLeft.y) / 29f + radius;
+        point.y += bottom ? worldY : -worldY;
+        if ((bottom && velocity.y < 0f) || (!bottom && velocity.y > 0f))
+            velocity.y = 0f;
     }
 
     private float ClosestTrackPosition(Vector2 position)
@@ -541,7 +561,7 @@ public class OracleArm : MonoBehaviour
         dragTarget = position;
     }
 
-    public Vector2 GetCarriageTangent() => CarriageTangent(currentTrackPos);
+    public Vector2 GetCarriageTangent() => CarriageTangent(renderTrack);
 
     private Vector2 CarriagePivot(float track)
     {
