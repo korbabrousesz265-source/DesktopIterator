@@ -321,31 +321,71 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         Vector2 direction = (stuck - center).normalized;
         float radius = HaloRadius(2f, expanded, offset);
         Vector2 start = center + direction * radius;
-        Vector2 end = stuck;
+        Vector2 end = ExtendToViewportEdge(center, direction);
         Vector2 bend = Vector2.ClampMagnitude(connectionHandles[index] - stuck,
             Vector2.Distance(start, end) * 0.35f);
         Vector2 controlA = Vector2.Lerp(start, end, 0.33f) + bend;
         Vector2 controlB = Vector2.Lerp(start, end, 0.72f) + bend * 0.5f;
         Vector2 previous = start;
         float halfWidth = Pixel(2f * light);
+        int previousRow = -1;
         for (int i = 0; i < ConnectionSegments; i++)
         {
             float t = i / (float)(ConnectionSegments - 1);
             Vector2 point = Bezier(start, controlA, controlB, end, t);
             Vector2 delta = point - previous;
-            float segmentLength = delta.magnitude;
-            if (segmentLength > 0.00001f)
-            {
-                Vector2 tangent = delta / segmentLength;
-                Vector2 side = new Vector2(-tangent.y, tangent.x) * halfWidth;
-                Vector2 back = tangent * (segmentLength * 0.3f);
-                // OracleGraphics draws each connection as a 20-sample long mesh;
-                // each sample's quad covers 30% of the previous-to-current span.
-                AppendQuad(point - back - side, point - back + side,
-                    point - side, point + side, color, 0.8f * light);
-            }
+            Vector2 tangent = delta.sqrMagnitude > 1e-10f ? delta.normalized : direction;
+            Vector2 side = new Vector2(-tangent.y, tangent.x) * halfWidth;
+            Vector2 back = tangent * (delta.magnitude * 0.3f);
+            int row = vertices.Count;
+            Color tint = new Color(color.r, color.g, color.b, 0.8f * light);
+            vertices.Add(point - back - side);
+            vertices.Add(point - back + side);
+            vertices.Add(point - side);
+            vertices.Add(point + side);
+            colors.Add(tint); colors.Add(tint); colors.Add(tint); colors.Add(tint);
+
+            // Rain World's MakeLongMesh is a continuous strip: each sample has
+            // a 30%-span join quad, and adjacent rows stitch the remaining span.
+            AddRowQuad(row);
+            if (previousRow >= 0)
+                StitchRows(previousRow, row);
+            previousRow = row;
             previous = point;
         }
+    }
+
+    private Vector2 ExtendToViewportEdge(Vector2 origin, Vector2 direction)
+    {
+        if (mainCamera == null || !mainCamera.orthographic)
+            return origin + direction * 100f;
+
+        Transform cameraTransform = mainCamera.transform;
+        Vector3 localOrigin = cameraTransform.InverseTransformPoint(origin);
+        Vector3 localDirection = cameraTransform.InverseTransformDirection(direction);
+        float halfHeight = mainCamera.orthographicSize;
+        float halfWidth = halfHeight * mainCamera.aspect;
+        float distanceX = localDirection.x > 0f
+            ? (halfWidth - localOrigin.x) / localDirection.x
+            : localDirection.x < 0f ? (-halfWidth - localOrigin.x) / localDirection.x : float.PositiveInfinity;
+        float distanceY = localDirection.y > 0f
+            ? (halfHeight - localOrigin.y) / localDirection.y
+            : localDirection.y < 0f ? (-halfHeight - localOrigin.y) / localDirection.y : float.PositiveInfinity;
+        float edgeDistance = Mathf.Max(0f, Mathf.Min(distanceX, distanceY));
+        float margin = Mathf.Max(halfWidth, halfHeight) * 0.12f;
+        return origin + direction * (edgeDistance + margin);
+    }
+
+    private void AddRowQuad(int row)
+    {
+        triangles.Add(row); triangles.Add(row + 1); triangles.Add(row + 2);
+        triangles.Add(row + 2); triangles.Add(row + 1); triangles.Add(row + 3);
+    }
+
+    private void StitchRows(int previousRow, int row)
+    {
+        triangles.Add(previousRow + 2); triangles.Add(previousRow + 3); triangles.Add(row);
+        triangles.Add(row); triangles.Add(previousRow + 3); triangles.Add(row + 1);
     }
 
     private void DrawPixel(Vector2 center, Vector2 radial, float width, float height, Color color, float alpha)
