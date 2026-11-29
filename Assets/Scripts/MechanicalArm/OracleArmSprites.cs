@@ -3,7 +3,7 @@ using UnityEngine;
 // Rain World builds the oracle arm out of two kinds of parts:
 //   * the long spans are a TriangleMesh built from the joint chords
 //     (OracleGraphics.ArmJointGraphics.DrawSprites, the bezier band),
-//   * the joints and the carriage are sprites layered on top of it.
+//   * each joint's sprites and shell halves share the game's 15-slot draw order.
 //
 // This component restores the second half with the sprites exported from the
 // shipped atlas:
@@ -45,16 +45,16 @@ public class OracleArmSprites : MonoBehaviour
     [Tooltip("Diagnostics only: log the solved layout once per second.")]
     public bool debugLayout = false;
 
-    [Header("Sorting orders")]
-    public int rodOrder = -14;
-    public int cogOrder = -13;
-    public int elbowDiscOrder = -8;
-    public int elbowBoltOrder = -7;
-    public int jointDiscOrder = -8;
-    public int jointBoltOrder = -7;
-    public int basePlateOrder = -6;
-    public int baseSupportOrder = -5;
-    public int baseDiscOrder = -4;
+    [Header("Base sorting slots after the arm joints")]
+    public int baseSupportOrder = 0;
+    public int basePlateOrder = 6;
+    public int baseDiscOrder = 9;
+
+    private int BaseSlot => (oracleArm != null && oracleArm.segmentLengths != null
+        ? oracleArm.segmentLengths.Length : 4) * OracleArmGraphics.SpritesPerJoint;
+
+    private static int JointSlot(int joint, int slot) =>
+        joint * OracleArmGraphics.SpritesPerJoint + slot;
 
     private Sprite circleSprite;
     private Sprite boltSprite;
@@ -103,12 +103,14 @@ public class OracleArmSprites : MonoBehaviour
         {
             for (int part = 0; part < 2; part++)
                 baseSupports[side * 2 + part] = CreateSprite("Base support " + side + "-" + part,
-                    pixelSprite, Color.Lerp(metalColor, plateColor, 0.35f), baseSupportOrder);
+                    pixelSprite, Color.Lerp(metalColor, plateColor, 0.35f),
+                    BaseSlot + baseSupportOrder + side * 3 + part);
             baseSupportBolts[side] = CreateSprite("Base support knee " + side,
-                boltSprite, metalColor, baseSupportOrder + 1);
-            baseDiscs[side * 2] = CreateSprite("Base hinge " + side, circleSprite, plateColor, baseDiscOrder);
+                boltSprite, metalColor, BaseSlot + baseSupportOrder + side * 3 + 2);
+            baseDiscs[side * 2] = CreateSprite("Base hinge " + side, circleSprite, plateColor,
+                BaseSlot + baseDiscOrder + side * 2);
             baseDiscs[side * 2 + 1] = CreateSprite("Base disc lip " + side,
-                circleSprite, plateHighlightColor, baseDiscOrder + 1);
+                circleSprite, plateHighlightColor, BaseSlot + baseDiscOrder + side * 2 + 1);
         }
 
         ready = true;
@@ -174,7 +176,7 @@ public class OracleArmSprites : MonoBehaviour
         plate.transform.SetParent(transform, false);
         MeshFilter filter = plate.AddComponent<MeshFilter>();
         basePlateRenderer = plate.AddComponent<MeshRenderer>();
-        basePlateRenderer.sortingOrder = basePlateOrder;
+        basePlateRenderer.sortingOrder = BaseSlot + basePlateOrder;
         basePlateRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         basePlateRenderer.receiveShadows = false;
 
@@ -234,20 +236,24 @@ public class OracleArmSprites : MonoBehaviour
         for (int i = 0; i < spanCount; i++)
         {
             JointVisuals visuals = new JointVisuals();
-            bool atCarriage = i == 0;
-            visuals.disc = CreateSprite(atCarriage ? "Carriage pivot" : "Joint disc " + i,
-                circleSprite, metalColor, atCarriage ? baseSupportOrder + 1 : jointDiscOrder);
+            visuals.disc = CreateSprite(i == 0 ? "Carriage pivot" : "Joint disc " + i,
+                circleSprite, metalColor, JointSlot(i, 13));
             visuals.discBolt = CreateSprite("Joint bolt " + i, boltSprite,
-                Color.Lerp(metalColor, plateColor, 0.5f), atCarriage ? baseSupportOrder + 2 : jointBoltOrder);
-            visuals.elbowDisc = CreateSprite("Elbow disc " + i, circleSprite, metalColor, elbowDiscOrder);
+                Color.Lerp(metalColor, plateColor, 0.5f), JointSlot(i, 14));
+            visuals.elbowDisc = CreateSprite("Elbow disc " + i, circleSprite, metalColor,
+                JointSlot(i, 7));
             visuals.elbowBolt = CreateSprite("Elbow bolt " + i, boltSprite,
-                Color.Lerp(metalColor, plateColor, 0.5f), elbowBoltOrder);
-            visuals.strut = CreateSprite("Joint strut " + i, strutSprite, metalColor, rodOrder);
-            visuals.rodNear = CreateSprite("Joint rod near " + i, pixelSprite, metalColor, rodOrder - 1);
-            visuals.rodFar = CreateSprite("Joint rod far " + i, pixelSprite, metalColor, rodOrder - 1);
-            visuals.rodTip = CreateSprite("Joint rod tip " + i, boltSprite, metalColor, rodOrder);
+                Color.Lerp(metalColor, plateColor, 0.5f), JointSlot(i, 8));
+            visuals.strut = CreateSprite("Joint strut " + i, strutSprite, metalColor, JointSlot(i, 3));
+            visuals.rodNear = CreateSprite("Joint rod near " + i, pixelSprite, metalColor,
+                JointSlot(i, 4));
+            visuals.rodFar = CreateSprite("Joint rod far " + i, pixelSprite, metalColor,
+                JointSlot(i, 5));
+            visuals.rodTip = CreateSprite("Joint rod tip " + i, boltSprite, metalColor,
+                JointSlot(i, 6));
             for (int cog = 0; cog < 3; cog++)
-                visuals.cogs[cog] = CreateSprite("Joint cog " + i + "-" + cog, pixelSprite, metalColor, cogOrder);
+                visuals.cogs[cog] = CreateSprite("Joint cog " + i + "-" + cog, pixelSprite,
+                    metalColor, JointSlot(i, cog));
             jointVisuals[i] = visuals;
         }
     }

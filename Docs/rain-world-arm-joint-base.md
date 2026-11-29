@@ -84,18 +84,17 @@ Atlas rects (TexturePacker coordinates, top-left origin) of the elements the arm
   `SpriteRenderer` per element and lays them out with the numbers above, converting Futile
   pixels with `pixelsPerUnit = 100`. It is added automatically by `OracleArmGraphics.Awake`,
   so the scene needs no new component.
-- `OracleArmGraphics` draws the casing and its narrow highlight as separate dynamic meshes.
-  Each span follows its two tangent-matched curves. The elbow's round pin is rendered above
-  both shell meshes; the shell ends leave it visible. Only the local cross-section is narrowed
-  and offset in elbow-adjacent samples, with alternating offset direction.
-- `Assets/Scripts/MechanicalArm/OracleArmGraphics.cs` keeps only the code-drawn shells and the
-  puppet cuff; the previous procedural mount, bearings, bearing lips and sleeves were removed
-  because those parts are the sprite layers now.
-- Sorting orders: rods `-14`, cogs `-13`, shell mesh `-10`, shell highlight `-9`, elbow discs
-  `-8`, elbow bolts `-7`, pivot discs `-8`, pivot bolts `-7`, carriage plate `-6`, supports
-  `-5`, base discs
-  `-4`, puppet socket `-3`. Everything stays under the robe (`-1`) and above the umbilical
-  (`-16 … -14`).
+- `OracleArmGraphics` draws each span's two curved halves and their highlights as four
+  dynamic meshes. A `SortingGroup` keeps the whole arm below the robe and above the umbilical.
+  Within it, each joint follows the game's 15 sprite slots: cogs `0–2`, rods `3–6`, elbow
+  disc and bolt `7–8`, the two shell halves and highlights `9–12`, pivot disc and bolt
+  `13–14`. The elbow disc is partly behind the shell, while the pivot disc sits in front.
+  The local cross-section narrows and shifts near the elbow, with alternating offset direction.
+- `Assets/Scripts/MechanicalArm/OracleArmGraphics.cs` keeps the code-drawn shells. The
+  procedural mount, bearings, bearing lips, sleeves and puppet cuff were removed in earlier
+  passes. `OracleArmSprites` draws the original atlas parts and places base supports in slots
+  `0–5`, its combined three-layer bracket at slot `6` (the game uses `6–8`), and side discs
+  in slots `9–12` after the arm joints.
 
 ## Deliberate differences from the game
 

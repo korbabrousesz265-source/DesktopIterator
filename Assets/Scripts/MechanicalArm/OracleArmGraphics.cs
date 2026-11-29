@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 // The long spans are the only part of the arm the game draws as a mesh. This is a
 // direct port of OracleGraphics.ArmJointGraphics.DrawSprites:
@@ -36,17 +37,18 @@ public class OracleArmGraphics : MonoBehaviour
     [Min(0.1f)] public float gamePixelScale = 1.35f;
 
     [Header("Sorting")]
+    [Tooltip("Overall arm layer. Individual parts follow the game's 15 sprite slots per joint.")]
     public int shellOrder = -10;
-    public int shellHighlightOrder = -9;
+    public const int SpritesPerJoint = 15;
 
     // num3 per joint index: shell half width at t = 0 in game pixels.
     private static readonly float[] JointHalfWidth = { 7f, 5f, 4f, 3f };
 
-    private Mesh shellMesh;
-    private Mesh highlightMesh;
-    private MeshRenderer highlightRenderer;
+    private Mesh[] shellMeshes;
+    private Mesh[] highlightMeshes;
     private Material metalMaterial;
     private OracleArmSprites armSprites;
+    private readonly List<GameObject> shellLayers = new List<GameObject>();
 
     private readonly List<Vector3> shellVertices = new List<Vector3>(4096);
     private readonly List<Vector3> highlightVertices = new List<Vector3>(4096);
@@ -66,26 +68,63 @@ public class OracleArmGraphics : MonoBehaviour
     private void Start()
     {
         metalMaterial = new Material(Shader.Find("Sprites/Default"));
+        SortingGroup group = GetComponent<SortingGroup>();
+        if (group == null)
+            group = gameObject.AddComponent<SortingGroup>();
+        group.sortingOrder = shellOrder;
+    }
 
-        shellMesh = new Mesh { name = "Arm shells" };
-        shellMesh.MarkDynamic();
-        GetComponent<MeshFilter>().sharedMesh = shellMesh;
-        MeshRenderer shellRenderer = GetComponent<MeshRenderer>();
-        shellRenderer.sharedMaterial = metalMaterial;
-        shellRenderer.sortingOrder = shellOrder;
-        shellRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        shellRenderer.receiveShadows = false;
+    private void CreateShellLayers(int spanCount)
+    {
+        foreach (GameObject layer in shellLayers)
+            Destroy(layer);
+        shellLayers.Clear();
 
-        GameObject highlight = new GameObject("Arm shell highlight");
-        highlight.transform.SetParent(transform, false);
-        highlightMesh = new Mesh { name = "Arm shells highlight" };
-        highlightMesh.MarkDynamic();
-        highlight.AddComponent<MeshFilter>().sharedMesh = highlightMesh;
-        highlightRenderer = highlight.AddComponent<MeshRenderer>();
-        highlightRenderer.sharedMaterial = metalMaterial;
-        highlightRenderer.sortingOrder = shellHighlightOrder;
-        highlightRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        highlightRenderer.receiveShadows = false;
+        if (shellMeshes != null)
+        {
+            foreach (Mesh mesh in shellMeshes)
+                Destroy(mesh);
+            foreach (Mesh mesh in highlightMeshes)
+                Destroy(mesh);
+        }
+
+        shellMeshes = new Mesh[spanCount * 2];
+        highlightMeshes = new Mesh[spanCount * 2];
+        for (int span = 0; span < spanCount; span++)
+        {
+            for (int half = 0; half < 2; half++)
+            {
+                int layerIndex = span * 2 + half;
+                int slot = span * SpritesPerJoint + 9 + half * 2;
+                shellMeshes[layerIndex] = CreateShellLayer(span, half, false, slot,
+                    layerIndex == 0);
+                highlightMeshes[layerIndex] = CreateShellLayer(span, half, true, slot + 1,
+                    false);
+            }
+        }
+    }
+
+    private Mesh CreateShellLayer(int span, int half, bool highlight, int slot, bool useRoot)
+    {
+        GameObject layer = gameObject;
+        if (!useRoot)
+        {
+            layer = new GameObject($"Arm shell {span}-{half}" + (highlight ? " highlight" : ""));
+            layer.transform.SetParent(transform, false);
+            shellLayers.Add(layer);
+            layer.AddComponent<MeshFilter>();
+            layer.AddComponent<MeshRenderer>();
+        }
+
+        Mesh mesh = new Mesh { name = layer.name + " mesh" };
+        mesh.MarkDynamic();
+        layer.GetComponent<MeshFilter>().sharedMesh = mesh;
+        MeshRenderer renderer = layer.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = metalMaterial;
+        renderer.sortingOrder = slot;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        return mesh;
     }
 
     private void LateUpdate()
@@ -96,12 +135,9 @@ public class OracleArmGraphics : MonoBehaviour
 
         Vector3[] joints = oracleArm.joints;
         Vector2[] elbows = oracleArm.Elbows;
-        shellVertices.Clear();
-        highlightVertices.Clear();
-        shellTriangles.Clear();
-        highlightTriangles.Clear();
-
         int spans = joints.Length - 1;
+        if (shellMeshes == null || shellMeshes.Length != spans * 2)
+            CreateShellLayers(spans);
         for (int i = 0; i < spans; i++)
         {
             float halfWidth = JointHalfWidth[Mathf.Min(i, JointHalfWidth.Length - 1)];
@@ -110,8 +146,6 @@ public class OracleArmGraphics : MonoBehaviour
             DrawSpan(i, joints[i], elbows[i], joints[i + 1], halfWidth, nominalPixels, rows);
         }
 
-        ApplyMesh(shellMesh, shellVertices, shellTriangles, baseMetalColor);
-        ApplyMesh(highlightMesh, highlightVertices, highlightTriangles, highlightColor);
     }
 
     private float SpanNominalPixels(int index)
@@ -141,8 +175,21 @@ public class OracleArmGraphics : MonoBehaviour
         Vector2 cA2 = elbow + mid * (secondLength * 0.2f);
         Vector2 cB2 = end - d2 * (secondLength * 0.2f);
 
-        DrawHalf(index, start, cA, elbow, cB, d1, mid, num3, rows, true);
-        DrawHalf(index, elbow, cA2, end, cB2, mid, d2, num3, rows, false);
+        DrawShellHalf(index * 2, index, start, cA, elbow, cB, d1, mid, num3, rows, true);
+        DrawShellHalf(index * 2 + 1, index, elbow, cA2, end, cB2, mid, d2, num3, rows, false);
+    }
+
+    private void DrawShellHalf(int layerIndex, int span, Vector2 a, Vector2 b, Vector2 c,
+        Vector2 d, Vector2 startDirection, Vector2 endDirection, float width, int rows,
+        bool firstHalf)
+    {
+        shellVertices.Clear();
+        highlightVertices.Clear();
+        shellTriangles.Clear();
+        highlightTriangles.Clear();
+        DrawHalf(span, a, b, c, d, startDirection, endDirection, width, rows, firstHalf);
+        ApplyMesh(shellMeshes[layerIndex], shellVertices, shellTriangles, baseMetalColor);
+        ApplyMesh(highlightMeshes[layerIndex], highlightVertices, highlightTriangles, highlightColor);
     }
 
     private void DrawHalf(int index, Vector2 a, Vector2 b, Vector2 c, Vector2 d,
@@ -287,10 +334,13 @@ public class OracleArmGraphics : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (shellMesh != null)
-            Destroy(shellMesh);
-        if (highlightMesh != null)
-            Destroy(highlightMesh);
+        if (shellMeshes != null)
+        {
+            foreach (Mesh mesh in shellMeshes)
+                Destroy(mesh);
+            foreach (Mesh mesh in highlightMeshes)
+                Destroy(mesh);
+        }
         if (metalMaterial != null)
             Destroy(metalMaterial);
     }
