@@ -18,7 +18,6 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
     [Header("Five Pebbles palette")]
     public Color glowColor = new Color(1f, 0.6f, 0f, 1f); // HSL(0.1, 1, 0.5)
-    [Range(0f, 1f)] public float roomLightIntensity = 0.3f;
 
     [Header("Layering")]
     public int sortingOrder = -20;
@@ -257,7 +256,6 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
         Vector2 center = Vector2.Lerp(previousCenter, currentCenter, interpolation);
         Color orange = glowColor.linear;
-        DrawRoomLight(center, orange);
 
         float expanded = Mathf.Lerp(previousExpand, expand, interpolation);
         float offset = Mathf.Lerp(previousPush, push, interpolation);
@@ -304,32 +302,6 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         haloMesh.RecalculateBounds();
     }
 
-    private void DrawRoomLight(Vector2 center, Color color)
-    {
-        // OracleGraphics creates a room LightSource with a 400 game-pixel radius.
-        // Its radius is a world-space measurement, independent of detailScale.
-        float radius = 400f / Mathf.Max(1f, pixelsPerUnit);
-        if (radius <= 0f || roomLightIntensity <= 0f)
-            return;
-
-        const int segments = 64;
-        int first = vertices.Count;
-        vertices.Add(center);
-        colors.Add(new Color(color.r, color.g, color.b, roomLightIntensity * 0.12f));
-        for (int i = 0; i <= segments; i++)
-        {
-            float angle = i * Mathf.PI * 2f / segments;
-            vertices.Add(center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius);
-            colors.Add(new Color(color.r, color.g, color.b, 0f));
-            if (i > 0)
-            {
-                triangles.Add(first);
-                triangles.Add(first + i);
-                triangles.Add(first + i + 1);
-            }
-        }
-    }
-
     private void DrawRing(Vector2 center, float radius, float width, Color color, float alpha)
     {
         const int segments = 128;
@@ -348,17 +320,30 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         Vector2 stuck = connectionPoints[index];
         Vector2 direction = (stuck - center).normalized;
         float radius = HaloRadius(2f, expanded, offset);
-        Vector2 controlA = connectionHandles[index];
-        Vector2 controlB = center + direction * radius;
-        Vector2 end = center + direction * (400f / Mathf.Max(1f, pixelsPerUnit));
-        Vector2 previous = stuck;
-        float width = Pixel(4f * light);
-        for (int i = 1; i < ConnectionSegments; i++)
+        Vector2 start = center + direction * radius;
+        Vector2 end = stuck;
+        Vector2 bend = Vector2.ClampMagnitude(connectionHandles[index] - stuck,
+            Vector2.Distance(start, end) * 0.35f);
+        Vector2 controlA = Vector2.Lerp(start, end, 0.33f) + bend;
+        Vector2 controlB = Vector2.Lerp(start, end, 0.72f) + bend * 0.5f;
+        Vector2 previous = start;
+        float halfWidth = Pixel(2f * light);
+        for (int i = 0; i < ConnectionSegments; i++)
         {
             float t = i / (float)(ConnectionSegments - 1);
-            Vector2 point = Bezier(stuck, controlA, controlB, end, t);
-            float taper = Mathf.Lerp(0.45f, 1f, t);
-            DrawBeam(previous, point, width * taper, color, 0.8f * light);
+            Vector2 point = Bezier(start, controlA, controlB, end, t);
+            Vector2 delta = point - previous;
+            float segmentLength = delta.magnitude;
+            if (segmentLength > 0.00001f)
+            {
+                Vector2 tangent = delta / segmentLength;
+                Vector2 side = new Vector2(-tangent.y, tangent.x) * halfWidth;
+                Vector2 back = tangent * (segmentLength * 0.3f);
+                // OracleGraphics draws each connection as a 20-sample long mesh;
+                // each sample's quad covers 30% of the previous-to-current span.
+                AppendQuad(point - back - side, point - back + side,
+                    point - side, point + side, color, 0.8f * light);
+            }
             previous = point;
         }
     }
