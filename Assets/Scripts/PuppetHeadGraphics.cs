@@ -37,7 +37,7 @@ public sealed class PuppetHeadGraphics : MonoBehaviour
     public int chinOrder = 3;
     public int headOrder = 2;
     public int eyeOrder = 4;
-    public int phoneOrder = 5;
+    public int phoneOrder = 0;
 
     private PuppetAnimator pose;
     private SSOraclePetBrain brain;
@@ -80,6 +80,8 @@ public sealed class PuppetHeadGraphics : MonoBehaviour
         headDisc = CreateSprite("Head disc", circleSprite, skinColor, headOrder, transform);
         chinDisc = CreateSprite("Chin disc", circleSprite, skinColor, chinOrder, transform);
         neckBar = CreateSprite("Neck", pixelSprite, skinColor, neckOrder, transform);
+        // The visible reference keeps the hardware behind the pink face. The
+        // spike and discs may overlap its outline, but never cover an eye.
         for (int side = 0; side < 2; side++)
         {
             phoneBase[side] = CreateSprite("Phone base " + side, circleSprite, hardwareColor, phoneOrder, transform);
@@ -138,6 +140,15 @@ public sealed class PuppetHeadGraphics : MonoBehaviour
         Vector2 across = new Vector2(-headToBody.y, headToBody.x);
         float headRotation = Aim(headToBody);
         Vector2 look = LookDirection((Vector2)headCenter);
+        float lookAcross = Vector2.Dot(look, across);
+        float lookUp = Vector2.Dot(look, -headToBody);
+
+        // OracleGraphics positions each eye in the moving body frame and clamps
+        // its horizontal coordinate to the five-pixel face radius.
+        PlaceEye(pose.eyeLeft, (Vector2)headCenter, across, headToBody,
+            Mathf.Clamp(lookAcross * 3f - 2.5f, -5f, 5f), lookUp, headRotation);
+        PlaceEye(pose.eyeRight, (Vector2)headCenter, across, headToBody,
+            Mathf.Clamp(lookAcross * 3f + 2.5f, -5f, 5f), lookUp, headRotation);
 
         // Head: Circle20 with the original radius ratios, long axis across the neck.
         float headScaleX = headRadiusPx / 9f * detailScale;
@@ -192,7 +203,18 @@ public sealed class PuppetHeadGraphics : MonoBehaviour
         Vector2 delta = (Vector2)brain.GazePoint - headCenter;
         if (delta.sqrMagnitude < 1e-6f)
             return Vector2.zero;
-        return Vector2.ClampMagnitude(delta, 1f) * Mathf.Clamp01(brain.AttentionWeight);
+        return delta.normalized * Mathf.Clamp01(brain.AttentionWeight);
+    }
+
+    private void PlaceEye(Transform eye, Vector2 headCenter, Vector2 across,
+        Vector2 headToBody, float horizontalPixels, float lookUp, float rotation)
+    {
+        if (eye == null)
+            return;
+        Vector2 point = headCenter + across * Pixel(horizontalPixels) +
+                        headToBody * Pixel(1f - lookUp * 3f);
+        eye.position = new Vector3(point.x, point.y, eye.position.z);
+        eye.rotation = Quaternion.Euler(0f, 0f, rotation);
     }
 
     private SpriteRenderer CreateSprite(string label, Sprite sprite, Color color, int order, Transform parent)

@@ -42,6 +42,7 @@ public class PuppetAnimator : MonoBehaviour
     private SSOraclePetBrain attentionBrain;
     private float blinkTimer;
     private float nextBlinkTime;
+    private float meditateEyeClosure;
     private const float HandSimulationStep = 1f / 40f;
     private const float HandAirFriction = 0.98f;
     private PuppetBodyGraphics bodyGraphics;
@@ -95,6 +96,7 @@ public class PuppetAnimator : MonoBehaviour
 
         float dt = Time.deltaTime;
         float attention = attentionBrain != null ? attentionBrain.AttentionWeight : 0f;
+        bool meditating = attentionBrain != null && attentionBrain.EyesClosed;
         Vector3 lookDirection = Vector3.zero;
         if (attentionBrain != null)
         {
@@ -106,6 +108,8 @@ public class PuppetAnimator : MonoBehaviour
         float headLerp = 1f - Mathf.Exp(-lookSpeed * dt);
         float shoulderLerp = 1f - Mathf.Exp(-lookSpeed * 0.8f * dt);
         float eyeLerp = 1f - Mathf.Exp(-lookSpeed * 1.5f * dt);
+        meditateEyeClosure = Mathf.MoveTowards(meditateEyeClosure, meditating ? 1f : 0f,
+            dt / (meditating ? 0.18f : 0.25f));
 
         float breath = Mathf.Sin(Time.time * floatSpeed) * floatAmplitude;
         Vector3 floatOffset = Vector3.up * breath;
@@ -128,17 +132,16 @@ public class PuppetAnimator : MonoBehaviour
 
         Vector3 eyeOffset = GetEyeLocalOffset(lookDirection) * attention;
         float blink = UpdateBlink(dt);
+        float eyeOpen = Mathf.Lerp(1f, 0.08f, meditateEyeClosure) * Mathf.Lerp(1f, 0.08f, blink);
         if (eyeLeft != null)
         {
             eyeLeft.localPosition = Vector3.Lerp(eyeLeft.localPosition, eyeLeftStartLocalPos + eyeOffset, eyeLerp);
-            eyeLeft.localScale = new Vector3(eyeLeftStartScale.x,
-                eyeLeftStartScale.y * Mathf.Lerp(1f, 0.08f, blink), eyeLeftStartScale.z);
+            eyeLeft.localScale = new Vector3(eyeLeftStartScale.x, eyeLeftStartScale.y * eyeOpen, eyeLeftStartScale.z);
         }
         if (eyeRight != null)
         {
             eyeRight.localPosition = Vector3.Lerp(eyeRight.localPosition, eyeRightStartLocalPos + eyeOffset, eyeLerp);
-            eyeRight.localScale = new Vector3(eyeRightStartScale.x,
-                eyeRightStartScale.y * Mathf.Lerp(1f, 0.08f, blink), eyeRightStartScale.z);
+            eyeRight.localScale = new Vector3(eyeRightStartScale.x, eyeRightStartScale.y * eyeOpen, eyeRightStartScale.z);
         }
     }
 

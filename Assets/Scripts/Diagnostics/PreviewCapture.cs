@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 // Build-time helper. The pet itself never uses it: when the player is launched
@@ -8,7 +9,7 @@ using UnityEngine;
 // change to the arm can be checked on the real transparent window instead of the
 // editor game view. "-previewPuppet x,y" pins the puppet so the same run can
 // capture an idle pose and a pose at the side of the screen.
-[DefaultExecutionOrder(70)]
+[DefaultExecutionOrder(5)]
 public class PreviewCapture : MonoBehaviour
 {
     public string outputDirectory;
@@ -18,13 +19,28 @@ public class PreviewCapture : MonoBehaviour
 
     public static int? ArmSeed { get; private set; }
 
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
+#endif
+
     private Vector2? puppetPosition;
+    private Vector2? laterPuppetPosition;
+    private float laterPuppetTime;
+    private Vector2? previewDragPosition;
+    private float previewDragStart;
+    private float previewDragEnd;
+    private bool previewDragActive;
+    private Vector2? previewCursorOffset;
+    private Vector2? previewCursorScreenPosition;
     private float sequenceInterval;
     private float nextFrame;
     private int sequenceFrame;
     private StreamWriter poseTrace;
     private OracleArm arm;
+    private SSOraclePetBrain brain;
     private float elapsed;
+    private float nextPoseFlush;
     private bool requested;
 
     private void Awake()
@@ -38,6 +54,31 @@ public class PreviewCapture : MonoBehaviour
                 fileName = arguments[i + 1];
             else if (arguments[i] == "-previewPuppet")
                 puppetPosition = ParseVector(arguments[i + 1]);
+            else if (arguments[i] == "-previewPuppetAfter")
+            {
+                string[] parts = arguments[i + 1].Split(',');
+                if (parts.Length == 3 &&
+                    float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float time))
+                {
+                    laterPuppetTime = Mathf.Max(0f, time);
+                    laterPuppetPosition = ParseVector(parts[1] + "," + parts[2]);
+                }
+            }
+            else if (arguments[i] == "-previewCursorOffset")
+                previewCursorOffset = ParseVector(arguments[i + 1]);
+            else if (arguments[i] == "-previewDragWindow")
+            {
+                string[] parts = arguments[i + 1].Split(',');
+                if (parts.Length == 4 &&
+                    float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float start) &&
+                    float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float end) &&
+                    end > start)
+                {
+                    previewDragStart = Mathf.Max(0f, start);
+                    previewDragEnd = end;
+                    previewDragPosition = ParseVector(parts[2] + "," + parts[3]);
+                }
+            }
             else if (arguments[i] == "-previewSequence" &&
                      int.TryParse(arguments[i + 1], out int fps) && fps > 0)
                 sequenceInterval = 1f / Mathf.Clamp(fps, 1, 30);
@@ -63,7 +104,8 @@ public class PreviewCapture : MonoBehaviour
             if (sequenceInterval > 0f)
             {
                 poseTrace = File.CreateText(Path.Combine(outputDirectory, "arm-pose.csv"));
-                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions");
+                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging");
+                poseTrace.Flush();
             }
         }
         catch (Exception exception)
@@ -88,12 +130,44 @@ public class PreviewCapture : MonoBehaviour
     private void Start()
     {
         arm = FindAnyObjectByType<OracleArm>();
+        brain = FindAnyObjectByType<SSOraclePetBrain>();
+        if (previewCursorOffset.HasValue && brain != null && brain.targetCamera != null)
+        {
+            Vector3 cursorWorld = brain.transform.position +
+                                  new Vector3(previewCursorOffset.Value.x, previewCursorOffset.Value.y, 0f);
+            Vector3 cursorScreen = brain.targetCamera.WorldToScreenPoint(cursorWorld);
+            previewCursorScreenPosition = new Vector2(cursorScreen.x, Screen.height - cursorScreen.y);
+            SetPreviewCursorPosition();
+        }
     }
 
     private void Update()
     {
         if (!enabled)
             return;
+
+        SetPreviewCursorPosition();
+
+        bool draggingNow = previewDragPosition.HasValue &&
+                           elapsed >= previewDragStart && elapsed < previewDragEnd;
+        if (draggingNow)
+        {
+            if (!previewDragActive)
+                brain?.BeginManualDrag();
+            previewDragActive = true;
+            if (arm != null && arm.puppetBody != null)
+                arm.RequestDragPosition(new Vector3(previewDragPosition.Value.x,
+                    previewDragPosition.Value.y, arm.puppetBody.position.z));
+        }
+        else if (previewDragActive)
+        {
+            previewDragActive = false;
+            brain?.EndManualDrag();
+        }
+
+        // Stage a repeatable reach-limit transition before the arm's Update.
+        if (laterPuppetPosition.HasValue && elapsed >= laterPuppetTime)
+            puppetPosition = laterPuppetPosition;
 
         // Keep the pose pinned while the arm settles.
         if (puppetPosition.HasValue && arm != null && arm.puppetBody != null)
@@ -103,6 +177,17 @@ public class PreviewCapture : MonoBehaviour
         }
 
         elapsed += Time.unscaledDeltaTime;
+    }
+
+    private void SetPreviewCursorPosition()
+    {
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        if (previewCursorScreenPosition.HasValue)
+        {
+            Vector2 position = previewCursorScreenPosition.Value;
+            SetCursorPos(Mathf.RoundToInt(position.x), Mathf.RoundToInt(position.y));
+        }
+#endif
     }
 
     private void LateUpdate()
@@ -144,10 +229,23 @@ public class PreviewCapture : MonoBehaviour
             maxRatio = Mathf.Max(maxRatio, Vector2.Distance(points[i], points[i + 1]) / arm.segmentLengths[i]);
         float socketError = Vector2.Distance(points[points.Length - 1], arm.AttachmentPosition);
         Vector2 contact = arm.CarriageContact;
+        Vector2 body = arm.puppetBody != null ? arm.puppetBody.position : Vector3.zero;
+        Vector2 head = brain != null && brain.head != null ? brain.head.position : Vector3.zero;
+        Vector2 cursor = brain != null ? brain.CursorWorldPoint : Vector2.zero;
+        Vector2 destination = brain != null ? brain.Destination : Vector2.zero;
+        string mode = brain != null ? brain.Mode.ToString() : "";
+        float attention = brain != null ? brain.AttentionWeight : 0f;
+        float settled = brain != null ? brain.SettledDuration : 0f;
+        bool dragging = brain != null && brain.IsBeingDragged;
         string pointText = string.Join("|", Array.ConvertAll(points,
             point => FormattableString.Invariant($"{point.x:F5} {point.y:F5}")));
         poseTrace.WriteLine(FormattableString.Invariant(
-            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText}"));
+            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging}"));
+        if (elapsed >= nextPoseFlush)
+        {
+            poseTrace.Flush();
+            nextPoseFlush = elapsed + 0.1f;
+        }
     }
 
     private void OnDestroy()

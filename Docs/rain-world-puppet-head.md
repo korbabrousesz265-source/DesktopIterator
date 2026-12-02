@@ -57,20 +57,20 @@ binding survives):
 - the legacy mesh shell, mesh eyes and the pre-placed child sprites are disabled;
 - head disc, chin disc, neck bar and two phone groups (base disc, highlight disc,
   spike) are created as `SpriteRenderer`s and driven every frame with the numbers
-  above, converted through `pixelsPerUnit = 100` and `detailScale = 1.35`;
-- the eyes reuse the existing `PuppetAnimator` sockets, so blinking and the
-  look offset keep coming from the pet's own animation while the sprite itself is the
-  original `pixel`;
-- sorting: neck 0, head 2, chin 3, eyes 4, phones 5, above the robe (-1) and below the
-  sleeves (2 -> the sleeves are only 2, so the head overlaps them like the game's
-  front layer);
+  above, converted through `pixelsPerUnit = 100` and the scene's current
+  `detailScale = 1`;
+- the eyes reuse the existing `PuppetAnimator` sockets for blinking. The head
+  renderer places them each frame on the head-to-body axis with the source's
+  `Clamp(look.x * 3 + 2.5 * side, -5, 5)` horizontal rule;
+- the scene sorts neck -2, phone base 0, phone highlight and spike 1, head 2,
+  chin 3 and eyes 4. In the reference crop, the hardware emerges from behind the
+  pink face, leaving both eye pixels visible at diagonal gaze;
 - look comes from `SSOraclePetBrain.GazePoint` scaled by `AttentionWeight`, the same
   source `PuppetAnimator` already used.
 
 ## Deliberate differences
 
-- `detailScale` enlarges every sprite so the head keeps its proportion against the
-  desktop arm and robe, which are drawn at roughly 1.35× the game's pixel size.
+- `detailScale` remains configurable; the current scene serializes 1.
 - Eye alpha stays at 1 and the blink is done by squeezing the socket, because
   `PuppetAnimator` already owns the blink timing; the original blends alpha as well.
 - The robe, sleeves and hands keep the project's existing art; only the head stack was
@@ -83,3 +83,10 @@ binding survives):
 - Frames: `Builds/PuppetPreview/frames/head_idle*.png` (resting),
   `head_side*.png` (puppet moved to the right, look offset applied). Reference crop of
   the shipped game in `Builds/RefPuppet/puppet_zoom.png`.
+- 2026-12-02 diagonal gaze: `Builds/Bugfix-20261202/GazeDiagonal/head-crop.png`
+  captured one visible eye with phones in front;
+  `Builds/Bugfix-20261202/GazeDiagonalFinal/head-crop.png` captured both eyes
+  with hardware behind the face. The mirrored capture is
+  `Builds/Bugfix-20261202/GazeMirror/gaze.png`; the promoted build was also
+  captured at `Builds/Bugfix-20261202/PromotedSmoke/smoke.png`. The reference is
+  a compressed frame, so exact per-pixel equality remains unverified.

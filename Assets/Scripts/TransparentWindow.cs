@@ -38,12 +38,14 @@ public class TransparentWindow : MonoBehaviour
 
     private IntPtr hWnd;
     private Camera mainCam;
+    private PuppetDrag puppetDrag;
     private bool isClickThrough = false;
 
     void Start()
     {
         Application.runInBackground = true;
         mainCam = Camera.main;
+        puppetDrag = FindAnyObjectByType<PuppetDrag>();
 
         // 【新增】强制让 Unity 的内部渲染分辨率等于你物理显示器的分辨率
         int screenWidth = Screen.currentResolution.width;
@@ -75,7 +77,8 @@ public class TransparentWindow : MonoBehaviour
             Vector2 mousePos = mainCam.ScreenToWorldPoint(Input.mousePosition);
             Collider2D hit = Physics2D.OverlapPoint(mousePos);
 
-            if (hit != null || (!isClickThrough && Input.GetMouseButton(0)))
+            bool inPuppetGrabArea = puppetDrag != null && puppetDrag.IsCursorWithinGrabRadius;
+            if (hit != null || inPuppetGrabArea || (!isClickThrough && Input.GetMouseButton(0)))
             {
                 if (isClickThrough)
                 {

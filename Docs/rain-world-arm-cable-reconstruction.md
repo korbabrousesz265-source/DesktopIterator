@@ -90,3 +90,27 @@ REA Evidence used:
 - In the `00:23.80–00:24.20` frames, the banded trunk joins the colored bundle roughly 90–100 image pixels from the head, against a visible room height of about 540 px. The join is partly obscured, so the distances are estimates. The original code pulls the trunk tip back towards the first body chunk when the distance exceeds 80 game px. This is a separate constraint from the fine-cord length solve. The desktop uses the footage's height to scale the fine-cord lengths and a 1.63-unit preferred outlet distance on its 10-unit-high viewport. A short strand goes nearly taut if the outlet moves past its rest length.
 - Rendering uses narrow untextured triangle strips with a flat color per cord. The strips join continuously at the simulated points and draw behind the head.
 
+## 2026-12-02 carriage continuity repair
+
+- Source identity was rechecked with REA against the installed Rain World
+  `Assembly-CSharp.dll`: SHA-256 `b6be1d4e18ce219d21091b51564cb6a11c1e4106b41de903eb8e58849cb16fdb`,
+  MVID `90dcf104-fbdf-4d42-b147-5089d56af681` (artifact Evidence
+  `ev_c6d4f88749cf2271d9e9f41a2f488d24ae19db7ec3089e34a01c40a15f4b2342`).
+  Earlier `OracleArm.Update` and `OnFramePos` inspection remains the source
+  mapping; the desktop velocity limit is an adaptation to its viewport rail.
+- In the old Windows player, a forced puppet move from `(0,0)` to `(5,2)`
+  moved the carriage contact from `(-0.01314,-3.9)` to `(4.9293,3.9)` between
+  0.17203 and 0.26463 seconds. The trace peak was 99.72 world units/second.
+  Evidence: `Builds/Bugfix-20261202/BaselineJump/arm-pose.csv`.
+- `OracleArm.MoveCarriage` no longer assigns `currentTrackPos` to the nearest
+  goal when a non-drag target exceeds reach. Both drag and autonomous movement
+  start a speed-limited rail traverse, and the body socket is constrained to
+  the current reachable radius during the traverse.
+- The rebuilt player was checked with a staged non-drag move and with a
+  one-second held drag followed by release. Both traces peak at 9.01 or less
+  world units/second, report zero socket separation and keep every chord at
+  or below its segment length. Frames and CSVs are in
+  `Builds/Bugfix-20261202/FixedJumpRelease/` and
+  `Builds/Bugfix-20261202/DragRelease/`. The transparent-window build log is
+  `Builds/Bugfix-20261202/Build-Release.log`.
+

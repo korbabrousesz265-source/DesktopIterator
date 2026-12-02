@@ -2,9 +2,20 @@ using UnityEngine;
 
 public class PuppetDrag : MonoBehaviour
 {
+    [Header("鼠标抓取")]
+    [Tooltip("A generous capture radius lets a press reach the puppet before KeepDistance moves its visible collider away.")]
+    [Min(0f)] public float dragGrabRadius = 1.35f;
+
     private Vector3 offset;
     private Camera mainCam;
     private OracleArm oracleArm;
+    private SSOraclePetBrain puppetBrain;
+    private bool isDragging;
+
+    public int DragRequestCount { get; private set; }
+    public Vector3 LastRequestedPosition { get; private set; }
+    public bool IsCursorWithinGrabRadius => mainCam != null &&
+        Vector2.Distance(transform.position, GetCursorWorldPoint()) <= dragGrabRadius;
 
     // 屏幕边界
     private float minX, maxX, minY, maxY;
@@ -13,6 +24,7 @@ public class PuppetDrag : MonoBehaviour
     {
         mainCam = Camera.main;
         oracleArm = FindAnyObjectByType<OracleArm>();
+        puppetBrain = GetComponent<SSOraclePetBrain>();
         CalculateScreenBounds();
     }
 
@@ -35,25 +47,101 @@ public class PuppetDrag : MonoBehaviour
     // 当鼠标在 Box Collider 2D 上按下时触发
     void OnMouseDown()
     {
-        // 记录鼠标点击位置与人偶中心点的坐标差，防止点击瞬间人偶瞬移
-        Vector3 mousePos = mainCam.ScreenToWorldPoint(Input.mousePosition);
-        offset = transform.position - new Vector3(mousePos.x, mousePos.y, transform.position.z);
+        BeginDrag(GetCursorWorldPoint());
     }
 
-    // 当鼠标按住并拖拽时触发
-    void OnMouseDrag()
+    private void BeginDrag(Vector2 cursorWorldPoint)
+    {
+        if (isDragging)
+            return;
+
+        isDragging = true;
+        if (puppetBrain != null)
+            puppetBrain.BeginManualDrag();
+
+        // Keep the clicked offset so grabbing during KeepDistance does not snap the puppet.
+        offset = transform.position - new Vector3(cursorWorldPoint.x, cursorWorldPoint.y, transform.position.z);
+    }
+
+    private void UpdateDraggedPosition()
     {
         CalculateScreenBounds();
-        Vector3 mousePos = mainCam.ScreenToWorldPoint(Input.mousePosition);
-        Vector3 newPos = new Vector3(mousePos.x, mousePos.y, transform.position.z) + offset;
+        Vector2 mouseWorld = GetCursorWorldPoint();
+        Vector3 newPos = new Vector3(mouseWorld.x, mouseWorld.y, transform.position.z) + offset;
 
         // 核心魔法：使用 Mathf.Clamp 将坐标死死限制在刚才计算的屏幕边界内
         newPos.x = Mathf.Clamp(newPos.x, minX, maxX);
         newPos.y = Mathf.Clamp(newPos.y, minY, maxY);
 
         if (oracleArm != null && oracleArm.isActiveAndEnabled && oracleArm.puppetBody == transform)
+        {
+            DragRequestCount++;
+            LastRequestedPosition = newPos;
             oracleArm.RequestDragPosition(newPos);
+        }
         else
+        {
+            DragRequestCount++;
+            LastRequestedPosition = newPos;
             transform.position = newPos;
+        }
+    }
+
+    void OnMouseUp()
+    {
+        if (isDragging)
+            UpdateDraggedPosition();
+        EndDrag();
+    }
+
+    private void Update()
+    {
+        // The transparent desktop window becomes interactive around the pet,
+        // so grab presses still work while KeepDistance is moving the body.
+        if (!isDragging && Input.GetMouseButtonDown(0) && IsCursorWithinGrabRadius)
+            BeginDrag(GetCursorWorldPoint());
+
+        if (!isDragging)
+            return;
+
+        if (!Input.GetMouseButton(0))
+        {
+            UpdateDraggedPosition();
+            EndDrag();
+            return;
+        }
+
+        // Continue sampling after the pointer leaves the puppet collider. Unity's
+        // OnMouseDrag callback can stop at that boundary, while a desktop drag must
+        // keep driving the arm until the button is released.
+        UpdateDraggedPosition();
+    }
+
+    private Vector2 GetCursorWorldPoint()
+    {
+        if (mainCam == null)
+            mainCam = Camera.main;
+        if (mainCam == null)
+            return transform.position;
+
+        Vector3 screen = Input.mousePosition;
+        screen.z = Mathf.Abs(transform.position.z - mainCam.transform.position.z);
+        Vector3 world = mainCam.ScreenToWorldPoint(screen);
+        return new Vector2(world.x, world.y);
+    }
+
+    private void OnDisable()
+    {
+        EndDrag();
+    }
+
+    private void EndDrag()
+    {
+        if (!isDragging)
+            return;
+
+        isDragging = false;
+        if (puppetBrain != null)
+            puppetBrain.EndManualDrag();
     }
 }

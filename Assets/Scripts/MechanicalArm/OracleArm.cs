@@ -28,6 +28,7 @@ public class OracleArm : MonoBehaviour
     [SerializeField, Min(0f)] private float carriagePivotInset = 0.27f;
     public float currentTrackPos = 2.5f;
     public float RenderTrackPosition => renderTrack;
+    public bool IsCarriageMoving => carriageMoving;
     public Vector2 CarriageContact => FramePosition(renderTrack);
 
     [Header("Extended span lengths")]
@@ -104,7 +105,7 @@ public class OracleArm : MonoBehaviour
             accumulator -= Step;
             previousTrack = currentTrackPos;
             Vector2 root = MoveCarriage(requestedSocket, maxReach, drag.HasValue);
-            Vector2 stepSocket = drag.HasValue ? LimitReach(root, requestedSocket, maxReach) : requestedSocket;
+            Vector2 stepSocket = LimitReach(root, requestedSocket, maxReach);
             Vector2 dragDelta = stepSocket - lowerBody;
             float blend = 1f - accumulator / Mathf.Max(Step, frameTime);
             SimulateJoints(root,
@@ -116,10 +117,11 @@ public class OracleArm : MonoBehaviour
         renderTrack = MoveOnTrack(previousTrack, currentTrackPos,
             Mathf.Abs(TrackDelta(previousTrack, currentTrackPos)) * fraction);
         Vector2 renderRoot = CarriagePivot(renderTrack);
-        if (drag.HasValue)
+        if (drag.HasValue || Vector2.Distance(renderRoot, requestedSocket) > maxReach)
         {
             Vector2 bodyPosition = LimitReach(renderRoot, requestedSocket, maxReach) - socketOffset;
-            puppetBody.position = new Vector3(bodyPosition.x, bodyPosition.y, drag.Value.z);
+            puppetBody.position = new Vector3(bodyPosition.x, bodyPosition.y,
+                drag.HasValue ? drag.Value.z : puppetBody.position.z);
         }
         GetBodyPoints(out lastUpperBody, out lastLowerBody);
         WriteRenderPose(renderRoot, fraction);
@@ -310,8 +312,8 @@ public class OracleArm : MonoBehaviour
         }
 
         // Hold the base during small pose changes or a flick across the rail.
-        // At full reach the carriage can start immediately to follow a held drag.
-        bool atReachLimit = dragging && distance > maxReach;
+        // At full reach the carriage starts immediately for either input source.
+        bool atReachLimit = distance > maxReach;
         bool goalIsStable = candidateAge >= BaseGoalDwell;
         if (atReachLimit)
         {
@@ -326,23 +328,13 @@ public class OracleArm : MonoBehaviour
                 carriageGoal = goal;
         }
 
-        if (!dragging && distance > maxReach + 0.03f)
-        {
-            // The viewport or the puppet may be repositioned from outside the
-            // drag loop. Recover the attachment in the new frame.
-            previousTrack = currentTrackPos = goal;
-            carriageGoal = goal;
-            carriageMoving = false;
-            return CarriagePivot(goal);
-        }
-
         if (!carriageMoving)
             return root;
 
         float nextTrack = MoveOnTrack(currentTrackPos, carriageGoal, carriageSpeed * Step);
         Vector2 nextRoot = CarriagePivot(nextTrack);
         float nextDistance = Vector2.Distance(nextRoot, target);
-        if (!dragging && nextDistance > maxReach + 0.001f)
+        if (!dragging && distance <= maxReach && nextDistance > maxReach + 0.001f)
         {
             carriageMoving = false;
             return root;

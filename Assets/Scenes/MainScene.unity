@@ -604,7 +604,7 @@ MonoBehaviour:
   chinOrder: 3
   headOrder: 2
   eyeOrder: 4
-  phoneOrder: 5
+  phoneOrder: 0
 --- !u!1 &490677114
 GameObject:
   m_ObjectHideFlags: 0
@@ -1996,6 +1996,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a2ef7b74636b58c49a36d7bcb16755fb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PuppetDrag
+  dragGrabRadius: 1.35
 --- !u!114 &1994669555
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2043,11 +2044,20 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SSOraclePetBrain
   head: {fileID: 351896725}
   targetCamera: {fileID: 1770418516}
-  noticeRadius: 1.35
-  trackedRadius: 2.1
-  noticeDuration: 0.22
+  arm: {fileID: 490677115}
+  noticeRadius: 2.1
+  trackedRadius: 2.65
+  investigateRadiusPixels: 150
   leaveGraceDuration: 0.65
   returnDuration: 0.7
+  attentionEaseIn: 0.22
+  roomSizeInTiles: {x: 48, y: 36}
+  roomPixelsPerUnit: 100
+  viewportInset: 0.5
+  idleHoverDuration: 0.6
+  meditateHoverDuration: 1.2
+  observationDuration: 2
+  closeHoverDuration: 0.45
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
