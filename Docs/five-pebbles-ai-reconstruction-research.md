@@ -174,3 +174,39 @@ MSC 另外引入 action：`MeetWhite_ThirdCurious`、`MeetWhite_SecondImages`、
 - 与前次投影调研同程序集的 REA 记录还覆盖 `ProjectedImage`、`ProjectionScreen`、`OracleProjectionScreen`、`GlyphLabel` 等；详见 [背景效果与投影调研](five-pebbles-background-effects-research.md)。
 - 本轮 ILSpy 静态输出：`Builds/Research-FivePebbles-20261201/OracleBehavior.cs.txt`、`SSOracleBehavior.cs.txt`、`Oracle.cs.txt`、`OracleGraphics.cs.txt`。
 - 既有臂杆与缆线 REA 记录：[rain-world-arm-cable-reconstruction.md](rain-world-arm-cable-reconstruction.md)。
+
+## 无玩家时自带珍珠与自主移动补充（2026-12-02）
+
+### 证据边界
+
+目标仍为本机 Rain World v1.11.8 的标准 `SS_AI` 五块卵石分支。REA 本轮重新识别了安装程序集：SHA-256 `b6be1d4e18ce219d21091b51564cb6a11c1e4106b41de903eb8e58849cb16fdb`，MVID `90dcf104-fbdf-4d42-b147-5089d56af681`；托管成员选择覆盖 `SSOracleBehavior`、`Oracle`、`OracleArm`、`OracleBehavior`、`PebblesPearl`、`DataPearl`，六个类型均匹配。对应 REA 摘要 Evidence：`ev_1f83011c3c18a057bd59f57bba78d058454a791e57735c93c7430cad3de5d22a`，成员覆盖统计 6 types、107 fields、93 methods。
+
+REA 返回完整方法体的响应超过当前 10 MiB MCP 响应上限，之后 REA transport 关闭。本节逐项控制流依据是项目内 ILSpy 对同一哈希程序集的反编译文本；REA 已确认本次程序集身份和类型选择，方法体级 CIL 的本轮复核仍待 REA 会话恢复。没有可用于核对“无人入房”状态的原版连续录像，因此下面确认的是源代码策略，动作时长和实机观感仍待录像核对。
+
+### 房间自带的珠是哪类对象
+
+标准 SS 人偶初始化时调用 `Oracle.SetUpMarbles()`，创建 `PebblesPearl` 并登记到 `oracle.marbles`。这是房间布置/轨道系统用的五块卵石珠子集合；它和 MSC 中被玩家捡起、检查并讲解的普通 `DataPearl` 流程分开。入口见 [Oracle.cs.txt](../Builds/Research-FivePebbles-20261201/Oracle.cs.txt) 的 SS 构造分支、`SetUpMarbles()` 与 `CreateMarble()`（约 677–740、862–969 行）。
+
+### 无玩家时人偶的默认动作
+
+`SSOracleBehavior` 构造时把身体目标初始化在当前身体位置，并以 50/50 概率选 `Idle` 或 `Meditate`（`SSOracleBehavior.cs.txt:3157–3176`）。因此刚进入房间时有两类自主状态：
+
+- **Idle：随机观察房间珠子。** `Move()` 每次从 `oracle.marbles` 随机抽一个目标；若珠子正绕人偶运行（`orbitObj == oracle`），或位于房间坐标 `(250,150)` 的 100 像素范围内，就清掉本次选择。其余目标会成为凝视点，人偶的身体目标设在珠子周围约 50 像素处。路径使用 `SetNewDestination()` 的三次贝塞尔段。到达路径终点后，每个更新步有 `0.005` 概率结束当前观察，随后再抽目标；`investigateAngle` 同时每步增加 1 度，所以观察位置会沿珠子外围缓慢调整，而非永久钉在单一坐标。见同文件 `4167–4200`、`4338–4350` 行。
+- **Meditate：前往固定位置并闭眼。** 身体目标为房间格点 `(24,17)`，凝视点设在身体下方约 40 像素；图形层据 `EyesClosed` 进入闭眼表现。只有启用 MMF 时，才有每步 `0.001` 概率转回 Idle。标准 SS 没有 Idle→Meditate 的周期转换；该转换仅出现在 MSC 的 DM 人偶分支。见同文件 `4202–4213` 行。
+
+`General_Idle` 的玩家发现逻辑需要当前房间内存在已实现玩家。若玩家缺席，初始 `Idle` / `Meditate` 会照常执行；此前为玩家行为设置的 `KeepDistance`、`Investigate`、`Talk` 会在 `Move()` 中因 `player == null` 回落到 Idle。通用 `FindPlayer()` 只选当前 Oracle 房间内的玩家，无人时把 `player` 设为 null。见 `SSOracleBehavior.cs.txt:3608–3675, 4215–4275` 与 [OracleBehavior.cs.txt](../Builds/Research-FivePebbles-20261201/OracleBehavior.cs.txt) `72–143` 行。
+
+### 身体目标以外，底座也会自行移动
+
+`Move()` 还为机械臂底座独立挑目标：房间 AI 就绪后，每步随机抽房间点；只有候选点非实心且 `BasePosScore` 至少改善 40 时，才更新 `baseIdeal`。处于 Meditate 或没有玩家时，评分朝房间格点 `(24,5)` 优化。`OracleArm.Update()` 再把这个位置投影到最近的房间边轨；底座目标稳定超过 30 步且偏离当前轨道位置 350 像素以上才开始滑动，接近 50 像素内停止。因此人偶身体可以停在冥想位置，机械臂底座仍沿墙移动。见 `SSOracleBehavior.cs.txt:4294–4320` 与 `Oracle.cs.txt:297–343`。
+
+### 其余会改动人偶移动目标的输入
+
+1. **玩家靠近与发现**：首次发现、距离变化和调查阶段会切换 `KeepDistance`、`Investigate`、`Talk` 等玩家相关目标；玩家离房后这些模式回到 Idle。具体分支受角色、是否已有 Mark、历史会面次数影响。
+2. **剧情子行为**：授予 Mark、神经元流程、驱逐、会话与图片投影会直接切换移动模式或调用 `SetNewDestination()`。这是剧情脚本指定的位置目标，应与普通 Idle 漫游区分。子行为也能单独覆盖 `LookPoint`。
+3. **MSC 珍珠检查**：`inspectPearl` 属于玩家物品检查/对话支线，触发扫描要求特定人偶/战役、Mark、动作阶段和玩家在房间等条件。标准 SS 分支过滤房间自带的 `PebblesPearl`；因此自带珠驱动的是 Idle 凝视与靠近，不会因为无人而启动珍珠讲解。入口见 `SSOracleBehavior.cs.txt:3903–3958`。
+4. **物理扰动**：武器命中会对身体施加冲量并可能切换 SS 的驱逐/敌对动作；昏迷、痉挛等也会改变物理轨迹。这类位移属于受击/物理响应，与寻路目标分开。见 [Oracle.cs.txt](../Builds/Research-FivePebbles-20261201/Oracle.cs.txt) 的 `HitByWeapon()`、`Update()` 与 stun/spasm 处理。
+
+### 对桌面版还原的含义
+
+复刻“无鼠标互动”的默认感时，应把 Idle 的房间珠观察和 Meditate 的长时间定点视作两类可选基线；人偶身体目标与机械臂轨道底座应分开建模。珍珠观察的采样/退出是随机节奏，不应写成每帧追随指针；只要原版证据仍指向房间珠，就让鼠标输入只在互动状态中改变目标。完成数值移植前，需用同版本 SS_AI 连续录像核对初始状态比例、观察停留时长和底座自移动。

@@ -39,6 +39,8 @@ public class PreviewCapture : MonoBehaviour
     private StreamWriter poseTrace;
     private OracleArm arm;
     private SSOraclePetBrain brain;
+    private SSRoomPearls roomPearls;
+    private SSOraclePetBrain.BehaviorMode? previewRestingMode;
     private float elapsed;
     private float nextPoseFlush;
     private bool requested;
@@ -66,6 +68,11 @@ public class PreviewCapture : MonoBehaviour
             }
             else if (arguments[i] == "-previewCursorOffset")
                 previewCursorOffset = ParseVector(arguments[i + 1]);
+            else if (arguments[i] == "-previewRestMode" &&
+                     Enum.TryParse(arguments[i + 1], out SSOraclePetBrain.BehaviorMode mode) &&
+                     (mode == SSOraclePetBrain.BehaviorMode.Idle ||
+                      mode == SSOraclePetBrain.BehaviorMode.Meditate))
+                previewRestingMode = mode;
             else if (arguments[i] == "-previewDragWindow")
             {
                 string[] parts = arguments[i + 1].Split(',');
@@ -104,7 +111,7 @@ public class PreviewCapture : MonoBehaviour
             if (sequenceInterval > 0f)
             {
                 poseTrace = File.CreateText(Path.Combine(outputDirectory, "arm-pose.csv"));
-                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging");
+                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging,roomPearls,observedPearl,heldPearl,pearl30X,pearl30Y");
                 poseTrace.Flush();
             }
         }
@@ -131,6 +138,9 @@ public class PreviewCapture : MonoBehaviour
     {
         arm = FindAnyObjectByType<OracleArm>();
         brain = FindAnyObjectByType<SSOraclePetBrain>();
+        roomPearls = FindAnyObjectByType<SSRoomPearls>();
+        if (previewRestingMode.HasValue && brain != null)
+            brain.SetPreviewRestingMode(previewRestingMode.Value);
         if (previewCursorOffset.HasValue && brain != null && brain.targetCamera != null)
         {
             Vector3 cursorWorld = brain.transform.position +
@@ -237,10 +247,14 @@ public class PreviewCapture : MonoBehaviour
         float attention = brain != null ? brain.AttentionWeight : 0f;
         float settled = brain != null ? brain.SettledDuration : 0f;
         bool dragging = brain != null && brain.IsBeingDragged;
+        int roomPearlCount = roomPearls != null ? roomPearls.Count : 0;
+        int observedPearl = brain != null ? brain.ObservedPearlNumber : 0;
+        int heldPearl = roomPearls != null ? roomPearls.HeldPearlNumber : 0;
+        Vector2 pearl30 = roomPearls != null ? roomPearls.GetMarblePosition(30) : Vector2.zero;
         string pointText = string.Join("|", Array.ConvertAll(points,
             point => FormattableString.Invariant($"{point.x:F5} {point.y:F5}")));
         poseTrace.WriteLine(FormattableString.Invariant(
-            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging}"));
+            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging},{roomPearlCount},{observedPearl},{heldPearl},{pearl30.x:F5},{pearl30.y:F5}"));
         if (elapsed >= nextPoseFlush)
         {
             poseTrace.Flush();

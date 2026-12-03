@@ -10,6 +10,7 @@ public class PuppetDrag : MonoBehaviour
     private Camera mainCam;
     private OracleArm oracleArm;
     private SSOraclePetBrain puppetBrain;
+    private SSRoomPearls roomPearls;
     private bool isDragging;
 
     public int DragRequestCount { get; private set; }
@@ -25,6 +26,7 @@ public class PuppetDrag : MonoBehaviour
         mainCam = Camera.main;
         oracleArm = FindAnyObjectByType<OracleArm>();
         puppetBrain = GetComponent<SSOraclePetBrain>();
+        roomPearls = GetComponent<SSRoomPearls>();
         CalculateScreenBounds();
     }
 
@@ -52,7 +54,7 @@ public class PuppetDrag : MonoBehaviour
 
     private void BeginDrag(Vector2 cursorWorldPoint)
     {
-        if (isDragging)
+        if (isDragging || (roomPearls != null && roomPearls.OwnsPress))
             return;
 
         isDragging = true;

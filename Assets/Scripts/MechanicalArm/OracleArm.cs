@@ -49,6 +49,7 @@ public class OracleArm : MonoBehaviour
     private Camera mainCam;
     private PuppetBodyGraphics bodyGraphics;
     private PuppetAnimator puppetPose;
+    private SSOraclePetBrain brain;
     private bool carriageMoving;
     private float carriageGoal;
     private float candidateTrack;
@@ -75,6 +76,7 @@ public class OracleArm : MonoBehaviour
         {
             bodyGraphics = puppetBody.GetComponentInChildren<PuppetBodyGraphics>();
             puppetPose = puppetBody.GetComponent<PuppetAnimator>();
+            brain = puppetBody.GetComponent<SSOraclePetBrain>();
         }
     }
 
@@ -300,6 +302,20 @@ public class OracleArm : MonoBehaviour
         Vector2 root = CarriagePivot(currentTrackPos);
         float distance = Vector2.Distance(root, target);
         float goal = ClosestTrackPosition(target);
+        bool atReachLimit = distance > maxReach;
+        bool restingGoal = false;
+        bool restingGoalStable = false;
+        if (!dragging && !atReachLimit && brain != null &&
+            brain.TryGetRestingBaseGoal(out Vector2 restTarget, out restingGoalStable))
+        {
+            float restTrack = ClosestTrackPosition(restTarget);
+            // The desktop rail has different proportions. Keep the socket reachable.
+            if (Vector2.Distance(CarriagePivot(restTrack), target) <= maxReach)
+            {
+                goal = restTrack;
+                restingGoal = true;
+            }
+        }
 
         if (Mathf.Abs(TrackDelta(candidateTrack, goal)) > BaseGoalTolerance)
         {
@@ -313,12 +329,19 @@ public class OracleArm : MonoBehaviour
 
         // Hold the base during small pose changes or a flick across the rail.
         // At full reach the carriage starts immediately for either input source.
-        bool atReachLimit = distance > maxReach;
         bool goalIsStable = candidateAge >= BaseGoalDwell;
         if (atReachLimit)
         {
             carriageGoal = goal;
             carriageMoving = true;
+        }
+        else if (restingGoal)
+        {
+            float threshold = (carriageMoving ? 50f : 350f) * GamePixel;
+            carriageMoving = restingGoalStable &&
+                Vector2.Distance(FramePosition(currentTrackPos), FramePosition(goal)) > threshold;
+            if (carriageMoving)
+                carriageGoal = goal;
         }
         else if (goalIsStable)
         {

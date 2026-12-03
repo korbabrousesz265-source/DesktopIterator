@@ -59,6 +59,15 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
     private float Pixel(float value) => value * detailScale / Mathf.Max(1f, pixelsPerUnit);
 
+    internal Vector2 OrbitCenter
+    {
+        get
+        {
+            GetHaloCenter(out Vector2 center);
+            return center;
+        }
+    }
+
     private void Awake()
     {
         pose = GetComponentInParent<PuppetAnimator>();

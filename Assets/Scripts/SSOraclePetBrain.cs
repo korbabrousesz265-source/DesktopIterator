@@ -27,6 +27,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     [Min(1f)] public float roomPixelsPerUnit = 100f;
     [Tooltip("Source room keeps candidate body positions inside the rail rectangle. This inset keeps the desktop puppet inside the visible viewport.")]
     [Min(0f)] public float viewportInset = 0.5f;
+    [SerializeField] private bool remixMeditation;
 
     [Header("鼠标互动")]
     [SerializeField, Min(0.01f)] private float idleHoverDuration = 0.6f;
@@ -43,6 +44,8 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     internal Vector2 Destination => nextPos;
     internal float SettledDuration => settledDuration;
     internal Vector2 CursorWorldPoint => targetCamera != null ? GetCursorWorldPoint() : Vector2.zero;
+    internal Vector2 RoomSizePixels => new Vector2(Mathf.Max(1, roomSizeInTiles.x), Mathf.Max(1, roomSizeInTiles.y)) * 20f;
+    internal int ObservedPearlNumber => observedPearl != null ? observedPearl.Number : 0;
 
     private const float SourceTicksPerSecond = 40f;
     private const float SourceMovementAccelerationPixels = 6.2f;
@@ -77,8 +80,16 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     private bool retreatUsed;
     private bool approachPending;
     private bool syncAfterDrag;
+    private SSRoomPearls roomPearls;
+    private IteratorPearl observedPearl;
+    private float pearlObservationAngle;
+    private float resumeAmbientTimer;
+    private bool pausingForCursor;
+    private bool floatyPearlMovement;
+    private Vector2 baseIdeal;
+    private int baseStableTicks;
 
-    private float GamePixel => 1f / Mathf.Max(1f, roomPixelsPerUnit);
+    internal float GamePixel => 1f / Mathf.Max(1f, roomPixelsPerUnit);
     private float InvestigateRadius => investigateRadiusPixels * GamePixel;
 
     private void Awake()
@@ -88,8 +99,10 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         if (targetCamera == null)
             targetCamera = Camera.main;
 
+        roomPearls = GetComponent<SSRoomPearls>();
         RestingMode = Random.value < 0.5f ? BehaviorMode.Meditate : BehaviorMode.Idle;
         Mode = RestingMode;
+        pearlObservationAngle = Random.Range(0f, 360f);
         GazePoint = head.position;
         returningFromPoint = GazePoint;
         HoldCurrentPosition();
@@ -114,8 +127,15 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
         float interactionStep = Mathf.Min(Time.unscaledDeltaTime, 0.25f);
         Vector2 cursorPoint = GetCursorWorldPoint();
+        resumeAmbientTimer = Mathf.Max(0f, resumeAmbientTimer - interactionStep);
+        bool pauseForFace = Mode == BehaviorMode.Idle && pathProgression >= 1f &&
+            Vector2.Distance(head.position, cursorPoint) <= FaceClearancePixels * GamePixel;
+        bool pauseForPearlDrag = roomPearls != null && roomPearls.OwnsPress;
+        bool pauseAmbient = pauseForFace || pauseForPearlDrag;
+        if (pauseAmbient && !pausingForCursor && Mode == BehaviorMode.Idle)
+            HoldCurrentPosition();
+        pausingForCursor = pauseAmbient;
         bool cursorNearby = UpdateCursorInteraction(cursorPoint, interactionStep);
-        UpdateGaze(cursorPoint, cursorNearby, interactionStep);
 
         movementAccumulator += Mathf.Min(Time.deltaTime, 0.1f);
         float sourceStep = 1f / SourceTicksPerSecond;
@@ -123,8 +143,11 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         {
             movementAccumulator -= sourceStep;
             AdvanceRoomPath();
+            UpdateRestingBase();
+            UpdateRestingMovement();
             SimulateBody();
         }
+        UpdateGaze(cursorPoint, cursorNearby, interactionStep);
     }
 
     private void LateUpdate()
@@ -149,6 +172,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     public void BeginManualDrag()
     {
         IsBeingDragged = true;
+        observedPearl = null;
     }
 
     public void EndManualDrag()
@@ -157,6 +181,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         syncAfterDrag = true;
         RestingMode = BehaviorMode.Idle;
         Mode = BehaviorMode.Idle;
+        resumeAmbientTimer = 1f;
         // Dropping the puppet consumes the approach; a new face dwell can still trigger one retreat.
         encounterHandled = true;
         retreatUsed = false;
@@ -174,10 +199,24 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         lastPosHandle = nextPosHandle = bodyVelocity = Vector2.zero;
         movementAccumulator = settledDuration = 0f;
         pathProgression = 1f;
+        floatyPearlMovement = false;
+    }
+
+    internal void SetPreviewRestingMode(BehaviorMode mode)
+    {
+        Mode = RestingMode = mode;
+        HoldCurrentPosition();
     }
 
     private bool UpdateCursorInteraction(Vector2 cursorPoint, float dt)
     {
+        if (roomPearls != null && roomPearls.OwnsPress)
+        {
+            hoverTimer = closeHoverTimer = 0f;
+            approachPending = false;
+            return false;
+        }
+
         float cursorDistance = Vector2.Distance(transform.position, cursorPoint);
         bool nearby = cursorDistance <= noticeRadius;
         bool tracked = cursorDistance <= Mathf.Max(noticeRadius, trackedRadius);
@@ -219,6 +258,9 @@ public sealed class SSOraclePetBrain : MonoBehaviour
                 approachPending = true;
                 approachAnchor = cursorPoint;
                 observationTimer = attentionReturnTimer = 0f;
+                observedPearl = null;
+                if (Mode == BehaviorMode.Idle)
+                    HoldCurrentPosition();
                 Mode = BehaviorMode.Investigate;
             }
         }
@@ -240,6 +282,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
                     encounterHandled = true;
                     approachPending = false;
                     observationTimer = attentionReturnTimer = 0f;
+                    observedPearl = null;
                     Mode = BehaviorMode.KeepDistance;
                     return nearby;
                 }
@@ -287,12 +330,20 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         }
         else
         {
-            Vector3 restingGaze = Mode == BehaviorMode.Meditate
-                ? head.position + Vector3.down * (40f * GamePixel)
-                : head.position;
-            targetWeight = Mode == BehaviorMode.Idle && cursorNearby && !retreatUsed ? GlanceWeight : 0f;
-            if (targetWeight > 0f)
+            Vector3 restingGaze = head.position;
+            targetWeight = 0f;
+            if (Mode == BehaviorMode.Meditate)
+                restingGaze += Vector3.down * (40f * GamePixel);
+            else if (cursorNearby && !retreatUsed)
+            {
                 restingGaze = cursorPoint;
+                targetWeight = GlanceWeight;
+            }
+            else if (observedPearl != null && !observedPearl.Held && !pausingForCursor)
+            {
+                restingGaze = observedPearl.Position;
+                targetWeight = 1f;
+            }
 
             if (attentionReturnTimer > 0f)
             {
@@ -375,12 +426,82 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     private void SimulateBody()
     {
         Vector2 position = transform.position;
+        Vector2 goal = floatyPearlMovement && Vector2.Distance(position, nextPos) < 50f * GamePixel
+            ? nextPos : currentGetTo;
         bodyVelocity *= 0.4f;
-        bodyVelocity += Vector2.ClampMagnitude(currentGetTo - position, 1f) *
+        bodyVelocity += Vector2.ClampMagnitude(goal - position, 1f) *
                         (SourceMovementAccelerationPixels * GamePixel);
         position += bodyVelocity;
         position = ClampToRoom(position);
         transform.position = new Vector3(position.x, position.y, transform.position.z);
+    }
+
+    private void UpdateRestingMovement()
+    {
+        floatyPearlMovement = false;
+        if (Mode == BehaviorMode.Meditate)
+        {
+            pearlObservationAngle = 0f;
+            Vector2 destination = MeditationPosition();
+            if (nextPos != destination)
+                SetNewDestination(destination);
+            if (remixMeditation && Random.value < 0.001f)
+                Mode = RestingMode = BehaviorMode.Idle;
+            return;
+        }
+
+        if (Mode != BehaviorMode.Idle || roomPearls == null || pausingForCursor || resumeAmbientTimer > 0f)
+            return;
+
+        pearlObservationAngle = Mathf.Repeat(pearlObservationAngle + 1f, 360f);
+        if (observedPearl == null)
+            observedPearl = roomPearls.PickMarble();
+        if (!roomPearls.CanObserve(observedPearl))
+        {
+            observedPearl = null;
+            return;
+        }
+
+        Vector2 pearlPosition = observedPearl.Position;
+        Vector2 direction = SSRoomPearls.Direction(pearlObservationAngle);
+        Vector2 destinationNearPearl = pearlPosition - direction * (50f * GamePixel);
+        if (Vector2.Distance(nextPos, pearlPosition) < 100f * GamePixel)
+        {
+            floatyPearlMovement = true;
+            nextPos = ClampToRoom(destinationNearPearl);
+        }
+        else
+            SetNewDestination(destinationNearPearl, sourceArrivalDirection: direction);
+
+        if (pathProgression >= 1f && Random.value < 0.005f)
+            observedPearl = null;
+    }
+
+    private void UpdateRestingBase()
+    {
+        baseStableTicks = Mathf.Min(31, baseStableTicks + 1);
+        if (!HasRestingBaseGoal)
+            return;
+        Vector2 anchor = new Vector2(490f, 110f); // MiddleOfTile(24, 5).
+        Vector2 candidate = new Vector2(Random.value, Random.value) * RoomSizePixels;
+        if (!roomPearls.IsSolid(candidate) &&
+            Vector2.Distance(candidate, anchor) + 40f < Vector2.Distance(baseIdeal, anchor))
+        {
+            baseIdeal = candidate;
+            baseStableTicks = 0;
+        }
+    }
+
+    private bool HasRestingBaseGoal => roomPearls != null && roomPearls.HasPearls &&
+        (Mode == BehaviorMode.Meditate || Mode == BehaviorMode.Idle && !encounterHandled) &&
+        !IsBeingDragged && resumeAmbientTimer <= 0f && !pausingForCursor;
+
+    internal bool TryGetRestingBaseGoal(out Vector2 worldPoint, out bool stable)
+    {
+        bool active = HasRestingBaseGoal;
+        worldPoint = active ? RoomToWorld(baseIdeal) : Vector2.zero;
+        stable = baseStableTicks > 30;
+        return active;
     }
 
     private void ReturnToRestingMode()
@@ -398,16 +519,18 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
     private Vector2 MeditationPosition()
     {
-        float tilePixels = 20f;
-        float pixelWidth = Mathf.Max(1f, roomSizeInTiles.x * tilePixels);
-        float pixelHeight = Mathf.Max(1f, roomSizeInTiles.y * tilePixels);
-        Vector3 viewportPoint = new Vector3(
-            (24f * tilePixels + tilePixels * 0.5f) / pixelWidth,
-            (17f * tilePixels + tilePixels * 0.5f) / pixelHeight,
-            Mathf.Abs(transform.position.z - targetCamera.transform.position.z));
-        Vector3 world = targetCamera.ViewportToWorldPoint(viewportPoint);
-        return ClampToRoom(world);
+        return ClampToRoom(RoomToWorld(new Vector2(490f, 350f))); // MiddleOfTile(24, 17).
     }
+
+    internal Vector2 RoomToWorld(Vector2 roomPoint)
+    {
+        Vector2 viewport = roomPoint / RoomSizePixels;
+        float depth = Mathf.Abs(transform.position.z - targetCamera.transform.position.z);
+        return targetCamera.ViewportToWorldPoint(new Vector3(viewport.x, viewport.y, depth));
+    }
+
+    internal Vector2 WorldToRoom(Vector2 worldPoint) =>
+        (Vector2)targetCamera.WorldToViewportPoint(worldPoint) * RoomSizePixels;
 
     private bool IsInsideRoomInset(Vector2 position)
     {
@@ -445,13 +568,14 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         return new Vector2(world.x, world.y);
     }
 
-    private void SetNewDestination(Vector2 destination, Vector2? arrivalDirection = null)
+    private void SetNewDestination(Vector2 destination, Vector2? arrivalDirection = null,
+        Vector2? sourceArrivalDirection = null)
     {
         lastPos = currentGetTo;
         nextPos = ClampToRoom(destination);
         float distance = Vector2.Distance(lastPos, nextPos);
         Vector2 departure = Random.insideUnitCircle.normalized;
-        Vector2 arrival = Vector2.up;
+        Vector2 arrival = sourceArrivalDirection ?? Vector2.up;
         if (arrivalDirection.HasValue)
         {
             Vector2 forward = (nextPos - lastPos).normalized;
