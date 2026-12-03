@@ -52,11 +52,23 @@ smooth tube.
 
 - the trunk is now a plain 80-row ribbon mesh, half width `trunkHalfWidthPx = 1.2`
   scaled by `detailScale`, coloured `trunkColor` (the `metalColor` stand-in);
-- bands are placed by arc length every `bandSpacingPx = 18` × `detailScale`. In
-  the `00:42.00` footage the nearly vertical run above the floor has a pitch of
-  about 13 px over a visible room height of about 540 px. The old desktop build
-  drew a pair every 19–20 px on a 1440 px screen. The new pitch is 0.243 world
-  units, about 35 px on that screen, with the sprite dimensions held constant;
+- bands are placed by arc length every `bandSpacingPx = 16` × `detailScale`.
+  This is a desktop rendering parameter, distinct from the source's 10 px
+  *physical sample separation*. The source draws a band on each simulated
+  sample, while this renderer places unchanged source sprites along its own
+  simulated curve. A 10-unit desktop pitch left the visible dark intervals too
+  short; the earlier 18-unit pitch made them too long. Captures at 12, 14, and
+  16 units were compared at one player resolution and pose. The 16-unit pitch
+  best matched the visible dark interval in the supplied Look to the Moon
+  footage. Its game version and dynamic sample spacing are unverified, so this
+  is visual calibration rather than a claim that Five Pebbles has a 16 px
+  physical sample distance;
+- this preserves the *relative* dimensions after viewport scaling: at
+  2560×1440, orthographic size 3.9, `pixelsPerUnit = 100` and
+  `detailScale = 1.35`, the 16:9 pitch-to-plate ratio becomes about
+  39.9:22.4 screen pixels. The dark interval is about 17.5 screen pixels on a
+  straight relaxed stretch. These are screen-space consequences of the
+  camera and art scale, not copied game-pixel sizes;
 - rotations use `Atan2(dir.y, dir.x)`, which is the Unity equivalent of
   `VecToDeg(dir) + 90`: local +X follows the cord;
 - sorting: ribbon `-17`, dark band `-16`, light band `-15`, fine cords `-14`, arm
@@ -92,3 +104,35 @@ smooth tube.
   notched corners; the desktop uses the mirror-equivalent orientation.
 - The fine data cords are still desktop line renderers; only the main trunk was part
   of this pass.
+
+## 2026-12-03 proportion check
+
+- Current desktop subject: Five Pebbles, transparent Windows player, centered
+  static pose. The original `Assembly-CSharp.dll` is Rain World v1.11.8,
+  SHA-256 `b6be1d4e18ce219d21091b51564cb6a11c1e4106b41de903eb8e58849cb16fdb`.
+  The `00:42.00` Moon-room video gives appearance context but its build differs
+  or is unverified; the 10 px pitch comes from `OracleGraphics.UbilicalCord`.
+- Captures: `Builds/VisualPass-20261203/BaselinePlayer/cable-crop.png` and
+  `Builds/VisualPass-20261203/CandidateFinal/cable-crop.png`. In the same
+  260-by-130-pixel cable crop, the unscaled player frames contain 10 and 17
+  distinguishable gray band components respectively; the plates retain their
+  dimensions. The moving and release captures are in `MoveSequence/` and
+  `DragRelease/` under the same build directory.
+- After feedback that the 10-unit desktop pitch left dark intervals too short,
+  `Builds/CableGap-20261203/spacing-contact-sheet.png` compares the same pose
+  at 10, 12, 14, 16, and the older 18 units. The selected 16-unit pitch extends
+  the dark interval without changing the source `CentipedeSegment` texture or
+  the rendered plate scale.
+- `Builds/CableGap-20261203/FinalBuild.log` reports a successful Unity
+  `6000.4.8f1` Windows build. `FinalMovement/` contains 54 transparent-window
+  frames for idle → `(0.8, 0)` → settled, plus `arm-pose.csv` and `Player.log`.
+  `FinalDragRelease/` contains 44 frames of the fast drag and release. In both
+  traces the maximum arm socket error is 0, maximum normalized link chord is
+  1, and the recorded halo center equals the head center. The drag trace shows
+  the carriage track changing continuously. These checks cover the recorded
+  paths; they do not establish exact behavior for every desktop resolution.
+- The successful player was installed at `Iterator_Build/`. Its separate
+  transparent-window smoke capture and log are in
+  `Builds/CableGap-20261203/ReleaseCheck/`; the player exited with code 0.
+  The former release and temporary preview player were moved to the system
+  temporary directory, leaving one `DesktopIterator.exe` inside the project.

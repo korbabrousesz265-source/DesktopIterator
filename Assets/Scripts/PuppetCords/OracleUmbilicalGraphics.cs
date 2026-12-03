@@ -11,8 +11,8 @@ using UnityEngine;
 //                        Lerp(HighLightColor, metalColor, 0.35)
 //   both rotated so the sprite's long axis follows the cord
 //
-// Space the desktop bands in arc length. The pitch is calibrated against the
-// visible room height in the footage, independently of the sprite dimensions.
+// Space the desktop bands in arc length. The visible dark-to-plate ratio is
+// calibrated against the reference footage at the desktop viewport scale.
 [DefaultExecutionOrder(60)]
 public class OracleUmbilicalGraphics : MonoBehaviour
 {
@@ -21,7 +21,7 @@ public class OracleUmbilicalGraphics : MonoBehaviour
     [Tooltip("Enlargement of the cord layers, matching OracleArmSprites.detailScale.")]
     [Min(0.1f)] public float detailScale = 1.35f;
     [Tooltip("Distance between band centers along the desktop cable, before applying detailScale.")]
-    [Min(1f)] public float bandSpacingPx = 18f;
+    [Min(1f)] public float bandSpacingPx = 16f;
     [Tooltip("Trunk mesh width. The game uses a 1.2 px half width.")]
     [Min(0.1f)] public float trunkHalfWidthPx = 1.2f;
 

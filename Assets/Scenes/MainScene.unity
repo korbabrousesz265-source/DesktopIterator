@@ -907,7 +907,7 @@ MonoBehaviour:
   umbilicalPhysics: {fileID: 1020775470}
   pixelsPerUnit: 100
   detailScale: 1.35
-  bandSpacingPx: 18
+  bandSpacingPx: 16
   trunkHalfWidthPx: 1.2
   trunkColor: {r: 0.145, g: 0.142, b: 0.138, a: 1}
   bandColor: {r: 0.24, g: 0.23, b: 0.213, a: 1}

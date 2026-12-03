@@ -24,6 +24,36 @@
 - Installed-player captures: `Builds/OracleHalo-20261129/ReleaseCheckContinuousViewport/capture.png` and `Builds/OracleHalo-20261129/ReleaseCheckContinuousViewportSide/capture.png`; both player processes exited with code 0.
 - Build log: `Builds/OracleHalo-20261129/BuildPulseContinuousViewport.log`. The candidate Windows player was built in `Builds/OracleHalo-20261129/Player/` before replacing `Iterator_Build/`.
 
+## 2026-12-03 center and scale pass
+
+- Source distinction: Rain World v1.11.8 `OracleGraphics.Halo.Center` returns
+  the head position plus 20 game pixels along the body-to-head direction.
+  `Builds/ArmSocket-20261129/source-halo-t060.png` is a Five Pebbles visual
+  reference, but its capture build and exact frame time are unverified. Its
+  visible ring center is offset from the pink head, consistent with that code.
+  The desktop user specifically requested a head-centered circle, so this pass
+  places the ring on the head; that center is a requested adaptation rather
+  than the exact v1.11.8 source equation.
+- The desktop Halo previously used `detailScale = 1.35` while the current head
+  scene serializes `detailScale = 1`. The Halo now reads the head graphics'
+  pixels-per-unit and detail scale before initializing, so its ring-to-head
+  proportion follows the source's shared pixel scale. Radius pulsing and the
+  source's 10-pixel-per-ring formula remain in place. At neutral expansion,
+  outer memory bits have radius 55 source pixels against an 11.1-pixel head
+  sprite width, a radius-to-head-width ratio of about 4.95. The previous
+  mismatched desktop scales made that ratio about 6.68; the camera scales
+  both together to the 2560×1440 desktop output.
+- The render center now uses the current animated head position on every frame;
+  ring pulse values still interpolate. The saved `OrbitCenter` used by the room
+  pearl controller follows the same head-centered point.
+- Windows transparent-player captures: baseline and candidate static views in
+  `Builds/VisualPass-20261203/BaselinePlayer/` and `CandidateFinal/`, plus
+  `MoveSequence/` (static to side to settled) and `DragRelease/` (held drag and
+  release). The latter two CSVs record head and Halo centers with zero
+  separation on every sampled frame, while the arm socket remains attached.
+  Compilation and player build results are in
+  `Builds/VisualPass-20261203/Build-Final.log`.
+
 ## Differences still open
 
 - **UNRESOLVED:** Source room-light alpha uses `working`, whose equivalent belongs to the later AI stage. The desktop currently omits this broad light pass.

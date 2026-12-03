@@ -32,12 +32,15 @@ public class PreviewCapture : MonoBehaviour
     private float previewDragEnd;
     private bool previewDragActive;
     private Vector2? previewCursorOffset;
+    private float? previewBandSpacing;
     private Vector2? previewCursorScreenPosition;
     private float sequenceInterval;
     private float nextFrame;
     private int sequenceFrame;
     private StreamWriter poseTrace;
     private OracleArm arm;
+    private OracleUmbilicalGraphics umbilicalGraphics;
+    private OracleHaloGraphics halo;
     private SSOraclePetBrain brain;
     private SSRoomPearls roomPearls;
     private SSOraclePetBrain.BehaviorMode? previewRestingMode;
@@ -68,6 +71,10 @@ public class PreviewCapture : MonoBehaviour
             }
             else if (arguments[i] == "-previewCursorOffset")
                 previewCursorOffset = ParseVector(arguments[i + 1]);
+            else if (arguments[i] == "-previewBandSpacing" &&
+                     float.TryParse(arguments[i + 1], NumberStyles.Float,
+                         CultureInfo.InvariantCulture, out float spacing) && spacing >= 1f)
+                previewBandSpacing = spacing;
             else if (arguments[i] == "-previewRestMode" &&
                      Enum.TryParse(arguments[i + 1], out SSOraclePetBrain.BehaviorMode mode) &&
                      (mode == SSOraclePetBrain.BehaviorMode.Idle ||
@@ -111,7 +118,7 @@ public class PreviewCapture : MonoBehaviour
             if (sequenceInterval > 0f)
             {
                 poseTrace = File.CreateText(Path.Combine(outputDirectory, "arm-pose.csv"));
-                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging,roomPearls,observedPearl,heldPearl,pearl30X,pearl30Y");
+                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging,roomPearls,observedPearl,heldPearl,pearl30X,pearl30Y,haloX,haloY,haloScale");
                 poseTrace.Flush();
             }
         }
@@ -137,6 +144,10 @@ public class PreviewCapture : MonoBehaviour
     private void Start()
     {
         arm = FindAnyObjectByType<OracleArm>();
+        umbilicalGraphics = FindAnyObjectByType<OracleUmbilicalGraphics>();
+        if (previewBandSpacing.HasValue && umbilicalGraphics != null)
+            umbilicalGraphics.bandSpacingPx = previewBandSpacing.Value;
+        halo = FindAnyObjectByType<OracleHaloGraphics>();
         brain = FindAnyObjectByType<SSOraclePetBrain>();
         roomPearls = FindAnyObjectByType<SSRoomPearls>();
         if (previewRestingMode.HasValue && brain != null)
@@ -251,10 +262,12 @@ public class PreviewCapture : MonoBehaviour
         int observedPearl = brain != null ? brain.ObservedPearlNumber : 0;
         int heldPearl = roomPearls != null ? roomPearls.HeldPearlNumber : 0;
         Vector2 pearl30 = roomPearls != null ? roomPearls.GetMarblePosition(30) : Vector2.zero;
+        Vector2 haloCenter = halo != null ? halo.OrbitCenter : Vector2.zero;
+        float haloScale = halo != null ? halo.detailScale : 0f;
         string pointText = string.Join("|", Array.ConvertAll(points,
             point => FormattableString.Invariant($"{point.x:F5} {point.y:F5}")));
         poseTrace.WriteLine(FormattableString.Invariant(
-            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging},{roomPearlCount},{observedPearl},{heldPearl},{pearl30.x:F5},{pearl30.y:F5}"));
+            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging},{roomPearlCount},{observedPearl},{heldPearl},{pearl30.x:F5},{pearl30.y:F5},{haloCenter.x:F5},{haloCenter.y:F5},{haloScale:F5}"));
         if (elapsed >= nextPoseFlush)
         {
             poseTrace.Flush();

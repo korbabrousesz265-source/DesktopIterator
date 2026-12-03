@@ -14,7 +14,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
     [Header("Rain World scale")]
     [Min(1f)] public float pixelsPerUnit = 100f;
-    [Min(0.1f)] public float detailScale = 1.35f;
+    [Min(0.1f)] public float detailScale = 1f;
 
     [Header("Five Pebbles palette")]
     public Color glowColor = new Color(1f, 0.6f, 0f, 1f); // HSL(0.1, 1, 0.5)
@@ -43,7 +43,6 @@ public sealed class OracleHaloGraphics : MonoBehaviour
     private Mesh haloMesh;
     private Material haloMaterial;
     private System.Random random;
-    private Vector2 previousCenter;
     private Vector2 currentCenter;
     private float accumulator;
     private float expand = 1f;
@@ -71,6 +70,12 @@ public sealed class OracleHaloGraphics : MonoBehaviour
     private void Awake()
     {
         pose = GetComponentInParent<PuppetAnimator>();
+        PuppetHeadGraphics headGraphics = GetComponentInParent<PuppetHeadGraphics>();
+        if (headGraphics != null)
+        {
+            pixelsPerUnit = headGraphics.pixelsPerUnit;
+            detailScale = headGraphics.detailScale;
+        }
         mainCamera = Camera.main;
         random = PreviewCapture.ArmSeed is int seed ? new System.Random(seed ^ 0x5A17) : new System.Random();
 
@@ -123,8 +128,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         }
 
         connectionFireChance = Mathf.Pow(NextFloat(), 3f);
-        GetHaloCenter(out previousCenter);
-        currentCenter = previousCenter;
+        GetHaloCenter(out currentCenter);
         DrawProjection(0f);
     }
 
@@ -153,7 +157,6 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
     private void SimulateStep()
     {
-        previousCenter = currentCenter;
         previousExpand = expand;
         previousPush = push;
         previousWhite = white;
@@ -263,7 +266,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         colors.Clear();
         triangles.Clear();
 
-        Vector2 center = Vector2.Lerp(previousCenter, currentCenter, interpolation);
+        Vector2 center = currentCenter;
         Color orange = glowColor.linear;
 
         float expanded = Mathf.Lerp(previousExpand, expand, interpolation);
@@ -440,12 +443,9 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
     private void GetHaloCenter(out Vector2 center)
     {
-        Vector2 head = pose != null && pose.head != null ? pose.head.position : transform.position;
-        Vector2 body = pose != null && pose.body != null ? pose.body.position : head + Vector2.down;
-        Vector2 outward = (head - body).normalized;
-        if (outward.sqrMagnitude < 1e-8f)
-            outward = Vector2.up;
-        center = head + outward * Pixel(20f);
+        // The desktop composition centers the ring on the visible head. Rain
+        // World's Halo.Center offsets 20 game pixels along the body-to-head axis.
+        center = pose != null && pose.head != null ? pose.head.position : transform.position;
     }
 
     private float NextFloat() => (float)random.NextDouble();
