@@ -18,6 +18,7 @@ public class PreviewCapture : MonoBehaviour
     public float quitDelay = 0.6f;
 
     public static int? ArmSeed { get; private set; }
+    public static bool IsPuppetPinned { get; private set; }
 
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
     [DllImport("user32.dll")]
@@ -25,8 +26,14 @@ public class PreviewCapture : MonoBehaviour
 #endif
 
     private Vector2? puppetPosition;
+    private Vector2? brainRouteStart;
+    private Vector2? brainRouteDestination;
     private Vector2? laterPuppetPosition;
     private float laterPuppetTime;
+    private Vector2? oscillatingPuppetCenter;
+    private float oscillatingPuppetStart;
+    private float oscillatingPuppetAmplitude;
+    private float oscillatingPuppetFrequency;
     private Vector2? previewDragPosition;
     private float previewDragStart;
     private float previewDragEnd;
@@ -59,6 +66,15 @@ public class PreviewCapture : MonoBehaviour
                 fileName = arguments[i + 1];
             else if (arguments[i] == "-previewPuppet")
                 puppetPosition = ParseVector(arguments[i + 1]);
+            else if (arguments[i] == "-previewBrainRoute")
+            {
+                string[] parts = arguments[i + 1].Split(',');
+                if (parts.Length == 4)
+                {
+                    brainRouteStart = ParseVector(parts[0] + "," + parts[1]);
+                    brainRouteDestination = ParseVector(parts[2] + "," + parts[3]);
+                }
+            }
             else if (arguments[i] == "-previewPuppetAfter")
             {
                 string[] parts = arguments[i + 1].Split(',');
@@ -67,6 +83,20 @@ public class PreviewCapture : MonoBehaviour
                 {
                     laterPuppetTime = Mathf.Max(0f, time);
                     laterPuppetPosition = ParseVector(parts[1] + "," + parts[2]);
+                }
+            }
+            else if (arguments[i] == "-previewPuppetOscillate")
+            {
+                string[] parts = arguments[i + 1].Split(',');
+                if (parts.Length == 5 &&
+                    float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float start) &&
+                    float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float amplitude) &&
+                    float.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float frequency))
+                {
+                    oscillatingPuppetCenter = ParseVector(parts[1] + "," + parts[2]);
+                    oscillatingPuppetStart = Mathf.Max(0f, start);
+                    oscillatingPuppetAmplitude = Mathf.Abs(amplitude);
+                    oscillatingPuppetFrequency = Mathf.Max(0.1f, frequency);
                 }
             }
             else if (arguments[i] == "-previewCursorOffset")
@@ -106,6 +136,9 @@ public class PreviewCapture : MonoBehaviour
                 captureDelay = Mathf.Max(0.1f, delay);
         }
 
+        IsPuppetPinned = puppetPosition.HasValue || laterPuppetPosition.HasValue ||
+                         oscillatingPuppetCenter.HasValue;
+
         if (string.IsNullOrEmpty(outputDirectory))
         {
             enabled = false;
@@ -118,7 +151,7 @@ public class PreviewCapture : MonoBehaviour
             if (sequenceInterval > 0f)
             {
                 poseTrace = File.CreateText(Path.Combine(outputDirectory, "arm-pose.csv"));
-                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging,roomPearls,observedPearl,heldPearl,pearl30X,pearl30Y,haloX,haloY,haloScale");
+                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging,roomPearls,observedPearl,heldPearl,pearl30X,pearl30Y,haloX,haloY,haloScale,crossingRoute,routeDirection,requestedPuppetX,requestedPuppetY,bodyReachProjections,renderReachCorrections");
                 poseTrace.Flush();
             }
         }
@@ -152,6 +185,8 @@ public class PreviewCapture : MonoBehaviour
         roomPearls = FindAnyObjectByType<SSRoomPearls>();
         if (previewRestingMode.HasValue && brain != null)
             brain.SetPreviewRestingMode(previewRestingMode.Value);
+        if (brainRouteStart.HasValue && brainRouteDestination.HasValue && brain != null)
+            brain.SetPreviewRoute(brainRouteStart.Value, brainRouteDestination.Value);
         if (previewCursorOffset.HasValue && brain != null && brain.targetCamera != null)
         {
             Vector3 cursorWorld = brain.transform.position +
@@ -189,6 +224,14 @@ public class PreviewCapture : MonoBehaviour
         // Stage a repeatable reach-limit transition before the arm's Update.
         if (laterPuppetPosition.HasValue && elapsed >= laterPuppetTime)
             puppetPosition = laterPuppetPosition;
+        if (oscillatingPuppetCenter.HasValue && elapsed >= oscillatingPuppetStart)
+        {
+            int halfCycle = Mathf.FloorToInt((elapsed - oscillatingPuppetStart) *
+                                             oscillatingPuppetFrequency);
+            float side = halfCycle % 2 == 0 ? -1f : 1f;
+            puppetPosition = oscillatingPuppetCenter.Value +
+                             Vector2.right * (side * oscillatingPuppetAmplitude);
+        }
 
         // Keep the pose pinned while the arm settles.
         if (puppetPosition.HasValue && arm != null && arm.puppetBody != null)
@@ -264,10 +307,11 @@ public class PreviewCapture : MonoBehaviour
         Vector2 pearl30 = roomPearls != null ? roomPearls.GetMarblePosition(30) : Vector2.zero;
         Vector2 haloCenter = halo != null ? halo.OrbitCenter : Vector2.zero;
         float haloScale = halo != null ? halo.detailScale : 0f;
+        Vector2 requestedPuppet = puppetPosition ?? Vector2.zero;
         string pointText = string.Join("|", Array.ConvertAll(points,
             point => FormattableString.Invariant($"{point.x:F5} {point.y:F5}")));
         poseTrace.WriteLine(FormattableString.Invariant(
-            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging},{roomPearlCount},{observedPearl},{heldPearl},{pearl30.x:F5},{pearl30.y:F5},{haloCenter.x:F5},{haloCenter.y:F5},{haloScale:F5}"));
+            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging},{roomPearlCount},{observedPearl},{heldPearl},{pearl30.x:F5},{pearl30.y:F5},{haloCenter.x:F5},{haloCenter.y:F5},{haloScale:F5},{arm.IsCrossingRoute},{arm.CrossingRouteDirection},{requestedPuppet.x:F5},{requestedPuppet.y:F5},{arm.BodyReachProjectionCount},{arm.RenderReachCorrectionCount}"));
         if (elapsed >= nextPoseFlush)
         {
             poseTrace.Flush();

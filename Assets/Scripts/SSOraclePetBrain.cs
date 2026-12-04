@@ -42,13 +42,13 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     public bool EyesClosed => Mode == BehaviorMode.Meditate;
     public bool IsBeingDragged { get; private set; }
     internal Vector2 Destination => nextPos;
+    internal bool HasActivePath => pathProgression < 1f;
     internal float SettledDuration => settledDuration;
     internal Vector2 CursorWorldPoint => targetCamera != null ? GetCursorWorldPoint() : Vector2.zero;
     internal Vector2 RoomSizePixels => new Vector2(Mathf.Max(1, roomSizeInTiles.x), Mathf.Max(1, roomSizeInTiles.y)) * 20f;
     internal int ObservedPearlNumber => observedPearl != null ? observedPearl.Number : 0;
 
     private const float SourceTicksPerSecond = 40f;
-    private const float SourceMovementAccelerationPixels = 6.2f;
     private const float SourceDestinationHandleMin = 0.3f;
     private const float SourceDestinationHandleMax = 0.65f;
     private const float SettleDuration = 20f / SourceTicksPerSecond;
@@ -58,7 +58,6 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     private const float RetreatStepPixels = 45f;
     private const float GlanceWeight = 0.17f;
 
-    private Vector2 bodyVelocity;
     private Vector2 currentGetTo;
     private Vector2 lastPos;
     private Vector2 nextPos;
@@ -90,6 +89,11 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     private int baseStableTicks;
 
     internal float GamePixel => 1f / Mathf.Max(1f, roomPixelsPerUnit);
+    // The behavior owns the destination. OracleArm owns the body velocity and position.
+    internal Vector2 BodyGoal => floatyPearlMovement &&
+        Vector2.Distance(transform.position, nextPos) < 50f * GamePixel
+            ? nextPos : currentGetTo;
+    internal Vector2 ConstrainBodyPosition(Vector2 point) => ClampToRoom(point);
     private float InvestigateRadius => investigateRadiusPixels * GamePixel;
 
     private void Awake()
@@ -145,7 +149,6 @@ public sealed class SSOraclePetBrain : MonoBehaviour
             AdvanceRoomPath();
             UpdateRestingBase();
             UpdateRestingMovement();
-            SimulateBody();
         }
         UpdateGaze(cursorPoint, cursorNearby, interactionStep);
     }
@@ -196,7 +199,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     private void HoldCurrentPosition()
     {
         lastObservedBodyPosition = currentGetTo = lastPos = nextPos = transform.position;
-        lastPosHandle = nextPosHandle = bodyVelocity = Vector2.zero;
+        lastPosHandle = nextPosHandle = Vector2.zero;
         movementAccumulator = settledDuration = 0f;
         pathProgression = 1f;
         floatyPearlMovement = false;
@@ -206,6 +209,15 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     {
         Mode = RestingMode = mode;
         HoldCurrentPosition();
+    }
+
+    internal void SetPreviewRoute(Vector2 start, Vector2 destination)
+    {
+        Mode = RestingMode = BehaviorMode.Idle;
+        resumeAmbientTimer = 10f;
+        transform.position = new Vector3(start.x, start.y, transform.position.z);
+        HoldCurrentPosition();
+        SetNewDestination(destination, destination - start);
     }
 
     private bool UpdateCursorInteraction(Vector2 cursorPoint, float dt)
@@ -421,19 +433,6 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
         SetNewDestination(destination, destination - position);
         return true;
-    }
-
-    private void SimulateBody()
-    {
-        Vector2 position = transform.position;
-        Vector2 goal = floatyPearlMovement && Vector2.Distance(position, nextPos) < 50f * GamePixel
-            ? nextPos : currentGetTo;
-        bodyVelocity *= 0.4f;
-        bodyVelocity += Vector2.ClampMagnitude(goal - position, 1f) *
-                        (SourceMovementAccelerationPixels * GamePixel);
-        position += bodyVelocity;
-        position = ClampToRoom(position);
-        transform.position = new Vector3(position.x, position.y, transform.position.z);
     }
 
     private void UpdateRestingMovement()

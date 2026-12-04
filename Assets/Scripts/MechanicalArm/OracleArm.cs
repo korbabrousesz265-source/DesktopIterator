@@ -1,7 +1,8 @@
 using System;
 using UnityEngine;
 
-// Read the animated torso in Update before the arm and cable render in LateUpdate.
+// Behavior updates its goals first; this controller integrates the body and arm
+// together before the arm and cable render in LateUpdate.
 [DefaultExecutionOrder(10)]
 public class OracleArm : MonoBehaviour
 {
@@ -28,8 +29,13 @@ public class OracleArm : MonoBehaviour
     [SerializeField, Min(0f)] private float carriagePivotInset = 0.27f;
     public float currentTrackPos = 2.5f;
     public float RenderTrackPosition => renderTrack;
-    public bool IsCarriageMoving => carriageMoving;
+    public bool IsCarriageMoving => carriageMoving ||
+        Mathf.Abs(TrackDelta(renderTrack, currentTrackPos)) > 0.001f;
+    public bool IsCrossingRoute => crossingRoute;
+    public int CrossingRouteDirection => routeDirection;
     public Vector2 CarriageContact => FramePosition(renderTrack);
+    public int BodyReachProjectionCount { get; private set; }
+    public int RenderReachCorrectionCount { get; private set; }
 
     [Header("Extended span lengths")]
     public float[] segmentLengths = { 3f, 1.5f, 0.9f, 0.3f };
@@ -54,11 +60,20 @@ public class OracleArm : MonoBehaviour
     private float carriageGoal;
     private float candidateTrack;
     private float candidateAge;
-    private float previousTrack;
     private float renderTrack;
+    private bool crossingRoute;
+    private int routeDirection;
+    private int previousRouteDirection;
+    private float routeDistance;
+    private float routeGoalDistance;
+    private Vector2 routeTarget;
+    private bool followingRouteSocket;
+    private Vector2 routeSocket;
+    private Vector2 previousRouteSocket;
     private float accumulator;
     private Vector2 lastUpperBody;
     private Vector2 lastLowerBody;
+    private Vector2 bodyVelocity;
     private Vector3? dragTarget;
 
     private const float Step = 1f / 40f;
@@ -66,6 +81,17 @@ public class OracleArm : MonoBehaviour
     private const float BaseGoalTolerance = 0.30f;
     private const float BaseStartDistance = 1.45f;
     private const float BaseStopDistance = 0.22f;
+    private const float RouteTieDistance = 0.45f;
+    private const float RouteReplanDistance = 2f;
+    private const float RouteSocketMargin = 0.12f;
+    private const float AutonomousSocketSpeed = 6f;
+    private const float DragSocketSpeed = 13f;
+    private const float SourceBodyAccelerationPixels = 6.2f;
+    private const float SourceBodyVelocityRetention = 0.4f;
+    // A tick of carriage travel plus pose slack keeps the IK chain away from
+    // the straight-line singularity while the body is still accelerating.
+    private const float ReachPoseSlack = 0.12f;
+    private const float BodyGoalInset = 0.02f;
 
     private float GamePixel => 1f / Mathf.Max(1f, roomPixelsPerUnit);
 
@@ -96,34 +122,42 @@ public class OracleArm : MonoBehaviour
         GetBodyPoints(out Vector2 upperBody, out Vector2 lowerBody);
         Vector2 socketOffset = lowerBody - (Vector2)puppetBody.position;
         Vector2 requestedSocket = drag.HasValue ? (Vector2)drag.Value + socketOffset : lowerBody;
-        // Leave a little travel in the tail constraint when a mouse drag reaches full extension.
+        // A moving brain exposes the destination so the base can prepare a
+        // reachable path before the body reaches the middle of a wide viewport.
+        Vector2 navigationSocket = !drag.HasValue && brain != null && brain.HasActivePath &&
+                                   !PreviewCapture.IsPuppetPinned
+            ? brain.Destination + socketOffset : requestedSocket;
+        // Reserve carriage travel before the chain reaches its straight-line limit.
         UpdateReach();
-        float maxReach = Mathf.Max(0.01f, remainingReach[0] - 0.09f);
+        float maxReach = Mathf.Max(0.01f,
+            remainingReach[0] - carriageSpeed * Step - ReachPoseSlack);
+        TryBeginCrossingRoute(navigationSocket, maxReach);
         float frameTime = Mathf.Clamp(Time.deltaTime, 0f, 0.1f);
         accumulator += frameTime;
 
         while (accumulator >= Step)
         {
             accumulator -= Step;
-            previousTrack = currentTrackPos;
-            Vector2 root = MoveCarriage(requestedSocket, maxReach, drag.HasValue);
-            Vector2 stepSocket = LimitReach(root, requestedSocket, maxReach);
-            Vector2 dragDelta = stepSocket - lowerBody;
-            float blend = 1f - accumulator / Mathf.Max(Step, frameTime);
-            SimulateJoints(root,
-                Vector2.Lerp(lastUpperBody, upperBody + dragDelta, blend),
-                Vector2.Lerp(lastLowerBody, stepSocket, blend));
+            Vector2 root = MoveCarriage(navigationSocket, maxReach, drag.HasValue);
+            Vector2 stepSocket = PlanSocket(root, navigationSocket, requestedSocket,
+                maxReach, drag.HasValue);
+            AdvanceBody(root, stepSocket, socketOffset, maxReach, drag.HasValue);
+            GetBodyPoints(out Vector2 stepUpper, out Vector2 stepLower);
+            SimulateJoints(root, stepUpper, stepLower);
         }
 
         float fraction = accumulator / Step;
-        renderTrack = MoveOnTrack(previousTrack, currentTrackPos,
-            Mathf.Abs(TrackDelta(previousTrack, currentTrackPos)) * fraction);
+        renderTrack = MoveOnTrack(renderTrack, currentTrackPos,
+            carriageSpeed * Mathf.Clamp(Time.unscaledDeltaTime, 0f, 0.1f));
         Vector2 renderRoot = CarriagePivot(renderTrack);
-        if (drag.HasValue || Vector2.Distance(renderRoot, requestedSocket) > maxReach)
+        Vector2 renderSocket = AttachmentPosition;
+        if (Vector2.Distance(renderRoot, renderSocket) > maxReach)
         {
-            Vector2 bodyPosition = LimitReach(renderRoot, requestedSocket, maxReach) - socketOffset;
+            RenderReachCorrectionCount++;
+            Vector2 bodyPosition = LimitReach(renderRoot, renderSocket, maxReach) - socketOffset;
             puppetBody.position = new Vector3(bodyPosition.x, bodyPosition.y,
                 drag.HasValue ? drag.Value.z : puppetBody.position.z);
+            bodyVelocity = Vector2.zero;
         }
         GetBodyPoints(out lastUpperBody, out lastLowerBody);
         WriteRenderPose(renderRoot, fraction);
@@ -145,9 +179,13 @@ public class OracleArm : MonoBehaviour
 
         UpdateReach();
         currentTrackPos = ClosestTrackPosition(AttachmentPosition);
-        previousTrack = renderTrack = candidateTrack = carriageGoal = currentTrackPos;
+        renderTrack = candidateTrack = carriageGoal = currentTrackPos;
         candidateAge = accumulator = 0f;
         carriageMoving = false;
+        crossingRoute = followingRouteSocket = false;
+        routeDirection = previousRouteDirection = 0;
+        routeSocket = previousRouteSocket = AttachmentPosition;
+        bodyVelocity = Vector2.zero;
 
         // PreviewCapture can set a seed without changing the random state used by the pet.
         System.Random random = PreviewCapture.ArmSeed is int seed ? new System.Random(seed) : new System.Random();
@@ -182,6 +220,51 @@ public class OracleArm : MonoBehaviour
             : puppetBody != null ? (Vector2)puppetBody.position + connectionOffset
             : (Vector2)transform.position + connectionOffset;
         upper = lower + up * (9f * GamePixel);
+    }
+
+    private void AdvanceBody(Vector2 root, Vector2 stepSocket, Vector2 socketOffset,
+        float maxReach, bool dragging)
+    {
+        Vector2 previous = puppetBody.position;
+        Vector2 position;
+        Vector2 requestedGoal = dragging || followingRouteSocket
+            ? stepSocket
+            : brain != null ? brain.BodyGoal + socketOffset : previous + socketOffset;
+        // Acceleration toward a distant behavior goal would otherwise keep
+        // pushing the body into the reach boundary on every source tick.
+        Vector2 reachableGoal = LimitReach(root, requestedGoal,
+            Mathf.Max(0.01f, maxReach - BodyGoalInset)) - socketOffset;
+        if (PreviewCapture.IsPuppetPinned)
+        {
+            bodyVelocity = Vector2.zero;
+            position = previous;
+        }
+        else if (dragging)
+        {
+            // Mouse input is a desktop-only target; keep the pointer pursuit bounded.
+            bodyVelocity = Vector2.zero;
+            position = Vector2.MoveTowards(previous, reachableGoal,
+                DragSocketSpeed * Step);
+        }
+        else
+        {
+            // Rain World integrates the previous BodyChunk velocity before
+            // OracleArm.Update damps it and adds target acceleration for the next tick.
+            position = previous + bodyVelocity;
+            bodyVelocity = bodyVelocity * SourceBodyVelocityRetention +
+                Vector2.ClampMagnitude(reachableGoal - position, 1f) *
+                (SourceBodyAccelerationPixels * GamePixel);
+        }
+
+        if (brain != null)
+            position = brain.ConstrainBodyPosition(position);
+        Vector2 constrained = LimitReach(root, position + socketOffset, maxReach) - socketOffset;
+        if ((constrained - position).sqrMagnitude > 0.000001f)
+        {
+            BodyReachProjectionCount++;
+            bodyVelocity = Vector2.zero;
+        }
+        puppetBody.position = new Vector3(constrained.x, constrained.y, puppetBody.position.z);
     }
 
     private void SimulateJoints(Vector2 root, Vector2 upper, Vector2 lower)
@@ -302,6 +385,37 @@ public class OracleArm : MonoBehaviour
         Vector2 root = CarriagePivot(currentTrackPos);
         float distance = Vector2.Distance(root, target);
         float goal = ClosestTrackPosition(target);
+        if (crossingRoute && dragging &&
+            Vector2.Distance(target, routeTarget) > RouteReplanDistance)
+            crossingRoute = false;
+
+        TryBeginCrossingRoute(target, maxReach);
+
+        if (crossingRoute)
+        {
+            float routeNextDistance = Mathf.MoveTowards(routeDistance, routeGoalDistance,
+                carriageSpeed * Step);
+            float routeNextTrack = TrackAtDistance(routeNextDistance);
+            Vector2 routeNextRoot = CarriagePivot(routeNextTrack);
+            // The body gets time to enter the side corridor before the carriage
+            // passes beyond the fixed links' reach.
+            if (Vector2.Distance(routeNextRoot, routeSocket) <= maxReach - 0.02f &&
+                (PreviewCapture.IsPuppetPinned ||
+                 Vector2.Distance(routeNextRoot, AttachmentPosition) <= maxReach - 0.02f))
+            {
+                routeDistance = routeNextDistance;
+                currentTrackPos = routeNextTrack;
+                root = routeNextRoot;
+            }
+            carriageMoving = Mathf.Abs(routeGoalDistance - routeDistance) > 0.001f;
+            if (!carriageMoving)
+            {
+                crossingRoute = false;
+                previousRouteDirection = routeDirection;
+            }
+            return root;
+        }
+
         bool atReachLimit = distance > maxReach;
         bool restingGoal = false;
         bool restingGoalStable = false;
@@ -356,6 +470,11 @@ public class OracleArm : MonoBehaviour
 
         float nextTrack = MoveOnTrack(currentTrackPos, carriageGoal, carriageSpeed * Step);
         Vector2 nextRoot = CarriagePivot(nextTrack);
+        // The independent base goal must not move the socket outside the
+        // reachable disk before the body has entered the next corridor step.
+        if (!PreviewCapture.IsPuppetPinned &&
+            Vector2.Distance(nextRoot, AttachmentPosition) > maxReach - BodyGoalInset)
+            return root;
         float nextDistance = Vector2.Distance(nextRoot, target);
         if (!dragging && distance <= maxReach && nextDistance > maxReach + 0.001f)
         {
@@ -366,6 +485,79 @@ public class OracleArm : MonoBehaviour
         if (Mathf.Abs(TrackDelta(currentTrackPos, carriageGoal)) < 0.001f)
             carriageMoving = false;
         return nextRoot;
+    }
+
+    private bool IsOppositeHorizontalEdge(float current, float goal)
+    {
+        int from = Mathf.FloorToInt(Mathf.Repeat(current, 4f));
+        int to = Mathf.FloorToInt(Mathf.Repeat(goal, 4f));
+        return (from == 0 && to == 2) || (from == 2 && to == 0);
+    }
+
+    private void TryBeginCrossingRoute(Vector2 target, float maxReach)
+    {
+        if (crossingRoute)
+            return;
+        float goal = ClosestTrackPosition(target);
+        if (IsOppositeHorizontalEdge(currentTrackPos, goal) &&
+            Vector2.Distance(CarriagePivot(currentTrackPos), target) >
+            maxReach - RouteSocketMargin)
+            BeginCrossingRoute(goal, target);
+    }
+
+    private void BeginCrossingRoute(float goal, Vector2 target)
+    {
+        float perimeter = TrackLength();
+        float start = DistanceOnTrack(currentTrackPos);
+        float forward = Mathf.Repeat(DistanceOnTrack(goal) - start, perimeter);
+        float backward = perimeter - forward;
+        if (Mathf.Abs(forward - backward) < RouteTieDistance)
+        {
+            float centerX = (cornerPositions[0].x + cornerPositions[1].x) * 0.5f;
+            routeDirection = previousRouteDirection != 0 ? previousRouteDirection
+                : target.x > centerX + 0.1f ? -1 : 1;
+        }
+        else
+            routeDirection = forward < backward ? 1 : -1;
+
+        routeDistance = start;
+        routeGoalDistance = start + (routeDirection > 0 ? forward : -backward);
+        routeTarget = target;
+        crossingRoute = followingRouteSocket = true;
+        routeSocket = previousRouteSocket = lastLowerBody;
+        carriageMoving = true;
+    }
+
+    private Vector2 PlanSocket(Vector2 root, Vector2 navigationSocket,
+        Vector2 requestedSocket, float maxReach, bool dragging)
+    {
+        if (!followingRouteSocket)
+            return LimitReach(root, requestedSocket, maxReach);
+
+        previousRouteSocket = routeSocket;
+        Vector2 guideRoot = root;
+        if (crossingRoute)
+        {
+            float lookAhead = Mathf.Min(carriageSpeed * Step,
+                Mathf.Abs(routeGoalDistance - routeDistance));
+            guideRoot = CarriagePivot(TrackAtDistance(
+                routeDistance + routeDirection * lookAhead));
+        }
+        Vector2 bodyGoal = crossingRoute ? routeTarget : navigationSocket;
+        Vector2 guide = LimitReach(guideRoot, bodyGoal,
+            maxReach - RouteSocketMargin);
+        float speed = dragging ? DragSocketSpeed : AutonomousSocketSpeed;
+        routeSocket = Vector2.MoveTowards(routeSocket, guide, speed * Step);
+        routeSocket = LimitReach(root, routeSocket, maxReach);
+
+        if (!crossingRoute &&
+            Vector2.Distance(routeSocket, navigationSocket) < 0.04f &&
+            Vector2.Distance(requestedSocket, navigationSocket) < 0.08f)
+        {
+            routeSocket = navigationSocket;
+            followingRouteSocket = false;
+        }
+        return routeSocket;
     }
 
     private void RefreshRoomFrame()
