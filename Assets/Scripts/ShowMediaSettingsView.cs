@@ -7,10 +7,12 @@ internal sealed class ShowMediaSettingsView : IDisposable
     internal static readonly Vector2 Size = new Vector2(724f, 392f);
     internal static readonly Vector2 ImageSize = Size + Vector2.one * 48f;
 
-    private static readonly Color Line = new Color32(93, 226, 191, 180);
+    private static readonly Color Line = new Color32(30, 230, 169, 188);
     private static readonly Color Accent = new Color32(29, 255, 162, 255);
-    private static readonly Color Ink = new Color32(233, 252, 244, 255);
+    private static readonly Color Ink = new Color32(242, 255, 250, 255);
     private static readonly Color Muted = new Color32(187, 236, 220, 255);
+    private static readonly Color Dim = new Color32(45, 166, 146, 160);
+    private static readonly int[] TabGlyphs = { 6, 8, 5, 9 };
     private static readonly string[] PlacementNames = { "自动避让", "左侧", "右侧" };
 
     private readonly GameObject root;
@@ -20,8 +22,12 @@ internal sealed class ShowMediaSettingsView : IDisposable
     private readonly RenderTexture projectionTexture;
     private readonly ShowMediaProjection projection;
     private readonly ProjectedMenuRaycaster raycaster;
+    private readonly Texture2D glyphStrip;
+    private readonly Texture2D diagrams;
     private readonly GameObject[] pages = new GameObject[4];
-    private readonly Image[] tabs = new Image[4];
+    private readonly RectTransform[] tabs = new RectTransform[4];
+    private readonly RawImage[] tabSymbols = new RawImage[4];
+    private readonly Text[] tabLabels = new Text[4];
 
     internal RectTransform Rect { get; }
     internal bool IsVisible => root != null && root.activeSelf;
@@ -64,25 +70,31 @@ internal sealed class ShowMediaSettingsView : IDisposable
         projectionCamera.allowMSAA = false;
         projectionCamera.depth = view.depth - 1f;
 
-        Fill(Rect, "Top edge", 0, 0, Size.x, 1, Ink);
-        Fill(Rect, "Bottom edge", 0, Size.y - 1, Size.x, 1, Ink);
-        Fill(Rect, "Left edge", 0, 0, 1, Size.y, Ink);
-        Fill(Rect, "Right edge", Size.x - 1, 0, 1, Size.y, Ink);
-        DrawCorners(Rect, Size.x, Size.y);
-        Fill(Rect, "Header rule", 0, 57, Size.x, 1, Line);
-        Fill(Rect, "Navigation rule", 158, 58, 1, Size.y - 59, Line);
-        Label(Rect, "桌宠设置", 23, 0, 128, 57, 21, Ink);
-        Control(Rect, "关闭  Esc", 594, 12, 108, 33, () => settings.Close(), out _);
+        glyphStrip = Resources.Load<Texture2D>("IteratorPearls/Glyphs");
+        diagrams = Resources.Load<Texture2D>("NativeShowMedia/aiimg2");
+        DrawFrame();
+        Label(Rect, "桌宠设置", 28, 24, 109, 36, 20, Ink);
+        BuildCommand(Rect, "关闭  Esc", 603, 22, 92, () => settings.Close(), out _);
 
         string[] titles = { "外观", "互动", "行为", "桌面" };
         for (int i = 0; i < titles.Length; i++)
         {
             int page = i;
-            tabs[i] = Control(Rect, titles[i], 16, 81 + i * 50, 126, 40,
-                () => ShowPage(page), out _);
-            RectTransform content = Place(Rect, titles[i] + " page", 182, 76, 518, Size.y - 92);
+            float y = 86 + i * 54;
+            tabs[i] = Control(Rect, titles[i], 24, y, 116, 44, out Button button);
+            tabSymbols[i] = Glyph(tabs[i], TabGlyphs[i], 6, 7, 30, Muted);
+            tabLabels[i] = Label(tabs[i], titles[i], 49, 0, 58, 44, 18, Muted);
+            button.targetGraphic = tabSymbols[i];
+            button.onClick.AddListener(() => ShowPage(page));
+            Fill(Rect, "Tab junction", 131, y + 20, 5, 5, Dim);
+
+            RectTransform content = Place(Rect, titles[i] + " page", 185, 68, 511, 270);
             pages[i] = content.gameObject;
-            Label(content, titles[i], 0, 0, 440, 43, 28, Ink);
+            Trace(content, Accent, 1.5f, new Vector2(-54, y - 46), new Vector2(-36, y - 46),
+                new Vector2(-18, y - 64), new Vector2(-18, 21), new Vector2(-3, 21));
+            Fill(content, "Active tab junction", -55, y - 48, 5, 5, Accent);
+            Label(content, titles[i], 8, 0, 100, 42, 23, Ink);
+            Fill(content, "Section line", 111, 21, 400, 1, Dim);
         }
 
         BuildAppearance((RectTransform)pages[0].transform, settings);
@@ -94,41 +106,73 @@ internal sealed class ShowMediaSettingsView : IDisposable
 
     private void BuildAppearance(RectTransform page, ShowMediaSettings settings)
     {
-        DrawRow(page, "头部光环", 64);
-        BuildToggle(page, 71, () => settings.HaloVisible, settings.ToggleHalo);
-        DrawRow(page, "脉冲射线", 118);
-        BuildToggle(page, 125, () => settings.Pulses, settings.TogglePulses);
+        Vector2 center = new Vector2(105, 151);
+        DrawRing(page, center, 88, 20, 332, 44, 1.5f, Line);
+        DrawRing(page, center, 77, 124, 418, 40, 1f, Dim);
+        for (int angle = 0; angle < 360; angle += 15)
+        {
+            float innerRadius = angle % 45 == 0 ? 80 : 83;
+            Stroke(page, Radial(center, innerRadius, angle), Radial(center, 87, angle), 1.5f, Line);
+        }
+        Stamp(page, "Illustration sigil", diagrams, new Rect(52, 193, 66, 66),
+            new Rect(52, 98, 106, 106), Color.white);
+        Glyph(page, 1, 96, 50, 18, Muted);
+        Glyph(page, 11, 96, 233, 18, Muted);
+        Trace(page, Line, 1.5f, new Vector2(174, 100), new Vector2(197, 100),
+            new Vector2(214, 83), new Vector2(238, 83));
+        Trace(page, Line, 1.5f, new Vector2(174, 202), new Vector2(197, 202),
+            new Vector2(214, 185), new Vector2(238, 185));
+
+        DrawRow(page, "头部光环", 63);
+        BuildToggle(page, 65, () => settings.HaloVisible, settings.ToggleHalo);
+        DrawRow(page, "脉冲射线", 165);
+        BuildToggle(page, 167, () => settings.Pulses, settings.TogglePulses);
     }
 
     private void BuildInteraction(RectTransform page, ShowMediaSettings settings)
     {
-        DrawRow(page, "鼠标感知", 64);
-        BuildToggle(page, 71, () => settings.PointerReaction, settings.TogglePointerReaction);
-        Label(page, "人偶会观察靠近的鼠标，并在鼠标贴近脸部时让开。", 0, 123, 518, 36, 16, Muted);
-        Fill(page, "Shortcut separator", 0, 187, 518, 1, Line);
-        Label(page, "右键点击人偶", 0, 201, 200, 42, 18, Accent);
-        Label(page, "打开或收起投影设置", 204, 201, 314, 42, 18, Ink);
-        Label(page, "左键拖动", 0, 250, 200, 42, 18, Accent);
-        Label(page, "移动人偶或拾取珍珠", 204, 250, 314, 42, 18, Ink);
+        Stamp(page, "Visitor pictogram", diagrams, new Rect(58, 60, 50, 94),
+            new Rect(28, 80, 60, 113), Color.white);
+        Stamp(page, "Motion arrow", diagrams, new Rect(124, 81, 47, 52),
+            new Rect(107, 108, 56, 62), Muted);
+        DrawDiagramLink(page);
+        DrawRow(page, "鼠标感知", 63);
+        BuildToggle(page, 65, () => settings.PointerReaction, settings.TogglePointerReaction);
+        Label(page, "观察靠近的鼠标，贴近脸部时让开。", 242, 105, 269, 42, 15, Muted);
+        Fill(page, "Gesture rule", 242, 164, 269, 1, Dim);
+        Label(page, "右键点击人偶", 242, 175, 113, 28, 15, Accent);
+        Label(page, "打开或收起投影设置", 356, 175, 155, 28, 15, Ink);
+        Label(page, "左键拖动", 242, 213, 113, 28, 15, Accent);
+        Label(page, "移动人偶或拾取珍珠", 356, 213, 155, 28, 15, Ink);
     }
 
     private void BuildBehavior(RectTransform page, ShowMediaSettings settings)
     {
-        DrawRow(page, "冥想后恢复活动", 64);
-        BuildToggle(page, 71, () => settings.ResumeMeditation, settings.ToggleMeditation);
-        Label(page, "启用后，五块卵石在冥想时偶尔会自行恢复活动。", 0, 123, 518, 36, 16, Muted);
-        DrawRow(page, "原版 ShowMedia 放映", 182);
-        Control(page, "播放", 418, 189, 100, 35, settings.PlayOriginalSlides, out _);
-        Label(page, "播放中按 Esc 或右键点击人偶可退出。", 0, 238, 518, 36, 16, Muted);
+        Stamp(page, "Circuit pictogram", diagrams, new Rect(189, 50, 128, 102),
+            new Rect(30, 79, 144, 115), Color.white);
+        DrawDiagramLink(page);
+        DrawRow(page, "冥想后恢复活动", 63);
+        BuildToggle(page, 65, () => settings.ResumeMeditation, settings.ToggleMeditation);
+        Label(page, "冥想时偶尔自行恢复活动。", 242, 105, 269, 34, 15, Muted);
+        DrawRow(page, "原版投影放映", 159);
+        BuildCommand(page, "播放", 408, 161, 103, settings.PlayOriginalSlides, out _);
+        Label(page, "用 Esc 或右键点击人偶退出放映。", 242, 202, 269, 34, 15, Muted);
     }
 
     private void BuildDesktop(RectTransform page, ShowMediaSettings settings)
     {
-        DrawRow(page, "窗口置顶", 64);
-        BuildToggle(page, 71, () => settings.AlwaysOnTop, settings.ToggleAlwaysOnTop);
-        DrawRow(page, "设置位置", 118);
+        Stamp(page, "Illustration seal", diagrams, new Rect(240, 193, 64, 65),
+            new Rect(65, 87, 88, 89), Color.white);
+        Trace(page, Line, 1.5f, new Vector2(38, 85), new Vector2(26, 85),
+            new Vector2(26, 179), new Vector2(38, 179));
+        Trace(page, Line, 1.5f, new Vector2(180, 85), new Vector2(192, 85),
+            new Vector2(192, 179), new Vector2(180, 179));
+        DrawDiagramLink(page);
+        DrawRow(page, "窗口置顶", 63);
+        BuildToggle(page, 65, () => settings.AlwaysOnTop, settings.ToggleAlwaysOnTop);
+        DrawRow(page, "设置位置", 165);
         Text placementLabel = null;
-        Control(page, PlacementNames[settings.Placement], 360, 125, 158, 35, () =>
+        BuildCommand(page, PlacementNames[settings.Placement], 401, 167, 110, () =>
         {
             settings.CyclePlacement();
             placementLabel.text = PlacementNames[settings.Placement];
@@ -137,19 +181,26 @@ internal sealed class ShowMediaSettingsView : IDisposable
 
     private void BuildToggle(RectTransform parent, float y, Func<bool> read, Action change)
     {
-        Text label = null;
-        Image face = null;
-        face = Control(parent, "", 418, y, 100, 35, () =>
+        RectTransform control = Control(parent, "Setting toggle", 408, y, 103, 37, out Button button);
+        DrawBrackets(control, 103, 37);
+        Fill(control, "Indicator slot", 13, 14, 17, 1, Line);
+        Fill(control, "Indicator slot", 13, 22, 17, 1, Line);
+        Fill(control, "Indicator slot", 13, 15, 1, 7, Line);
+        Fill(control, "Indicator slot", 29, 15, 1, 7, Line);
+        Image tick = Fill(control, "On mark", 14, 16, 15, 5, Accent);
+        Text label = Label(control, "", 41, 0, 54, 37, 16, Ink);
+        button.targetGraphic = label;
+        button.onClick.AddListener(() =>
         {
             change();
             Refresh();
-        }, out label);
+        });
         Refresh();
 
         void Refresh()
         {
             bool isOn = read();
-            face.color = isOn ? new Color32(12, 144, 102, 175) : new Color32(16, 64, 54, 155);
+            tick.enabled = isOn;
             label.text = isOn ? "开启" : "关闭";
             label.color = isOn ? Accent : Ink;
         }
@@ -160,7 +211,8 @@ internal sealed class ShowMediaSettingsView : IDisposable
         for (int i = 0; i < pages.Length; i++)
         {
             pages[i].SetActive(i == index);
-            tabs[i].color = i == index ? new Color32(12, 144, 102, 175) : new Color32(16, 64, 54, 155);
+            tabSymbols[i].color = i == index ? Accent : new Color32(151, 212, 196, 255);
+            tabLabels[i].color = i == index ? Ink : Muted;
         }
     }
 
@@ -230,39 +282,138 @@ internal sealed class ShowMediaSettingsView : IDisposable
         return image;
     }
 
-    private Image Control(RectTransform parent, string value, float x, float y, float w, float h,
-        UnityEngine.Events.UnityAction action, out Text label)
+    private static RectTransform Control(RectTransform parent, string name, float x, float y,
+        float w, float h, out Button button)
     {
-        Image image = Fill(parent, value + " control", x, y, w, h, new Color32(16, 89, 70, 165), true);
-        Button button = image.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
+        Image image = Fill(parent, name + " control", x, y, w, h, Color.clear, true);
+        button = image.gameObject.AddComponent<Button>();
         ColorBlock colors = button.colors;
         colors.highlightedColor = Color.white;
-        colors.normalColor = new Color(0.84f, 0.89f, 0.88f);
-        colors.selectedColor = new Color(0.88f, 1f, 0.96f);
-        colors.pressedColor = new Color(0.66f, 0.82f, 0.77f);
+        colors.normalColor = new Color(0.83f, 0.91f, 0.89f);
+        colors.selectedColor = new Color(0.95f, 1f, 0.97f);
+        colors.pressedColor = new Color(0.53f, 0.73f, 0.68f);
         button.colors = colors;
+        return image.rectTransform;
+    }
+
+    private void BuildCommand(RectTransform parent, string value, float x, float y, float width,
+        UnityEngine.Events.UnityAction action, out Text label)
+    {
+        const float height = 37f;
+        RectTransform control = Control(parent, value, x, y, width, height, out Button button);
+        DrawBrackets(control, width, height);
+        label = Label(control, value, 0, 0, width, height, 16, Ink, TextAnchor.MiddleCenter);
+        button.targetGraphic = label;
         button.onClick.AddListener(action);
-        label = Label(image.rectTransform, value, 0, 0, w, h, 16, Ink, TextAnchor.MiddleCenter);
-        return image;
     }
 
     private void DrawRow(RectTransform parent, string label, float y)
     {
-        Fill(parent, "Row rule", 0, y, 518, 1, Line);
-        Label(parent, label, 0, y, 214, 49, 18, Ink);
+        Fill(parent, "Row junction", 237, y + 18, 5, 5, Accent);
+        Label(parent, label, 251, y, 147, 41, 18, Ink);
+        Trace(parent, Dim, 1f, new Vector2(242, y + 42), new Vector2(381, y + 42),
+            new Vector2(391, y + 32), new Vector2(398, y + 32));
     }
 
-    private static void DrawCorners(RectTransform parent, float width, float height)
+    private void DrawFrame()
     {
-        const float length = 18f;
-        const float thickness = 2f;
-        foreach (float x in new[] { 0f, width - thickness })
-        foreach (float y in new[] { 0f, height - thickness })
+        Texture2D archive = Resources.Load<Texture2D>("NativeShowMedia/aiimg1");
+        Stamp(Rect, "Upper archive detail", archive, new Rect(174, 23, 309, 49),
+            new Rect(187, 12, 309, 49), new Color(1f, 1f, 1f, 0.85f));
+        Stamp(Rect, "Lower archive detail", archive, new Rect(128, 559, 306, 55),
+            new Rect(224, 335, 290, 52), new Color(1f, 1f, 1f, 0.68f));
+        Stamp(Rect, "Archive circuits", archive, new Rect(342, 453, 65, 152),
+            new Rect(669, 314, 26, 61), new Color(1f, 1f, 1f, 0.87f));
+        Stamp(Rect, "Red archive marks", archive, new Rect(64, 514, 60, 117),
+            new Rect(27, 319, 29, 57), new Color(1f, 1f, 1f, 0.81f));
+        Glyph(Rect, 4, 66, 334, 19, Line);
+        Glyph(Rect, 12, 92, 334, 19, Line);
+        Glyph(Rect, 0, 118, 334, 19, Line);
+        Glyph(Rect, 3, 144, 334, 19, Line);
+        Glyph(Rect, 7, 546, 351, 19, Line);
+        Glyph(Rect, 13, 572, 351, 19, Line);
+        Glyph(Rect, 2, 598, 351, 19, Line);
+        Glyph(Rect, 10, 511, 24, 25, Line);
+        Glyph(Rect, 4, 546, 24, 25, Line);
+
+        Trace(Rect, Ink, 1.5f, new Vector2(8, 64), new Vector2(8, 18), new Vector2(18, 8),
+            new Vector2(143, 8));
+        Trace(Rect, Ink, 1.5f, new Vector2(596, 8), new Vector2(716, 8), new Vector2(716, 100));
+        Trace(Rect, Ink, 1.5f, new Vector2(8, 316), new Vector2(8, 383), new Vector2(166, 383));
+        Trace(Rect, Ink, 1.5f, new Vector2(538, 383), new Vector2(708, 383),
+            new Vector2(716, 375), new Vector2(716, 282));
+        Fill(Rect, "Broken frame", 8, 91, 1.5f, 192, Ink);
+        Fill(Rect, "Broken frame", 716, 129, 1.5f, 122, Ink);
+        Fill(Rect, "Header trace", 28, 61, 110, 1, Line);
+        Trace(Rect, Dim, 1f, new Vector2(156, 35), new Vector2(170, 35), new Vector2(187, 52),
+            new Vector2(495, 52), new Vector2(511, 59), new Vector2(572, 59));
+        Fill(Rect, "Tab rail", 133, 100, 1, 181, Dim);
+    }
+
+    private static void DrawBrackets(RectTransform parent, float width, float height)
+    {
+        Trace(parent, Line, 1.5f, new Vector2(9, 1), new Vector2(1, 1), new Vector2(1, height - 1),
+            new Vector2(9, height - 1));
+        Trace(parent, Line, 1.5f, new Vector2(width - 9, 1), new Vector2(width - 1, 1),
+            new Vector2(width - 1, height - 1), new Vector2(width - 9, height - 1));
+    }
+
+    private static void DrawDiagramLink(RectTransform page)
+    {
+        Trace(page, Line, 1.5f, new Vector2(37, 221), new Vector2(159, 221),
+            new Vector2(199, 181), new Vector2(199, 106), new Vector2(222, 83), new Vector2(238, 83));
+    }
+
+    private RawImage Glyph(RectTransform parent, int index, float x, float y, float size, Color tint) =>
+        Stamp(parent, "Archive glyph " + index, glyphStrip, new Rect(index * 15, 0, 15, 15),
+            new Rect(x, y, size, size), tint);
+
+    private static RawImage Stamp(RectTransform parent, string name, Texture2D atlas, Rect source,
+        Rect target, Color tint)
+    {
+        var image = Place(parent, name, target.x, target.y, target.width, target.height)
+            .gameObject.AddComponent<RawImage>();
+        image.texture = atlas;
+        // Crops are measured from the top of the original illustration.
+        image.uvRect = new Rect(source.x / atlas.width, 1f - source.yMax / atlas.height,
+            source.width / atlas.width, source.height / atlas.height);
+        image.color = tint;
+        image.raycastTarget = false;
+        return image;
+    }
+
+    private static Vector2 Radial(Vector2 center, float radius, float degrees)
+    {
+        float angle = degrees * Mathf.Deg2Rad;
+        return center + radius * new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+    }
+
+    private static void DrawRing(RectTransform parent, Vector2 center, float radius, float start,
+        float end, int segments, float thickness, Color color)
+    {
+        Vector2 previous = Radial(center, radius, start);
+        for (int i = 1; i <= segments; i++)
         {
-            Fill(parent, "Corner", x, y == 0 ? 0 : height - length, thickness, length, Accent);
-            Fill(parent, "Corner", x == 0 ? 0 : width - length, y, length, thickness, Accent);
+            Vector2 next = Radial(center, radius, Mathf.Lerp(start, end, i / (float)segments));
+            Stroke(parent, previous, next, thickness, color);
+            previous = next;
         }
+    }
+
+    private static void Trace(RectTransform parent, Color color, float thickness, params Vector2[] points)
+    {
+        for (int i = 1; i < points.Length; i++)
+            Stroke(parent, points[i - 1], points[i], thickness, color);
+    }
+
+    private static void Stroke(RectTransform parent, Vector2 from, Vector2 to, float thickness, Color color)
+    {
+        Vector2 delta = to - from;
+        RectTransform line = Fill(parent, "Diagram stroke", from.x, from.y, delta.magnitude, thickness, color)
+            .rectTransform;
+        line.pivot = new Vector2(0f, 0.5f);
+        line.anchoredPosition = new Vector2(from.x, -from.y);
+        line.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg);
     }
 
     public void Dispose()
