@@ -73,3 +73,11 @@ ilspycmd -t SSOracleBehavior $dll
 - **UNRESOLVED（严格外观等价）**：本次验证了杆长、连接和轨道运动约束，尚未逐帧对齐原版 SS_AI 的同一路径录像；原版碰撞、双身体块和特殊行为模式仍按文首边界处理。
 
 回滚代码：将 `Builds/ReachLimit-20261205/Backups/OracleArm.cs.bak` 还原到 `Assets/Scripts/MechanicalArm/OracleArm.cs`，将同目录的 `PreviewCapture.cs.bak` 还原到 `Assets/Scripts/Diagnostics/PreviewCapture.cs`。回滚播放器：将上述系统临时备份目录覆盖到 `Iterator_Build/`。
+
+## 2026-12-05 底座接近满伸时的停走修复
+
+- **参考与适配边界**：游戏代码仍以本机 Rain World `v1.11.8` 标准 `SS_AI` / 五块卵石程序集为准（哈希与方法证据见文首）；其身体块先积分，`OracleArm.Update` 随后更新基座并解关节。仰望皓月录像 `00:09.50–00:12.00` 可见杆件先动、底座后动，但录像的游戏版本及房间参数未确认。桌面录制为 Unity `6000.4.8f1`、2560×1440 透明窗口；实际可见屏幕四边对应桌面滑轨。底座的一步位移被可达圆截短属于矩形桌面适配，不是原版逐字参数。
+- **故障帧与原因**：上一版 `Builds/ReachLimit-20261205/Final2/BottomToTopNoCursor/arm-pose.csv` 中，约 `0.80–1.05 s` 的人偶仍向上移动，底座却多步停在同一轨道位置。脚本 `Tools/verify_carriage_smoothness.py` 在接近满伸、底座应移动的样本中测得最长连续停步 `7`。原因是底座以前只接受一整个 `9/40` 世界单位的下一步：即使当前仍有一小段可达行程，整步末端不合格便完全停止，待身体移动后又走完整步。
+- **修复**：`OracleArm.Update` 的 40 Hz 步先使身体按既有速度与可达走廊更新，再尝试移动底座，符合上述原版身体积分先于基座的顺序。`MoveCarriage` 对跨边路线和常规轨道移动都计算本步实际可达的最大行程；整步可行时照常走，超界时用二分求可行的部分行程。真实末端连接检查及满伸姿态余量继续生效，关节仍以最终根座和实际身体位置解算。
+- **回放与验收**：`Builds/CarriageSmooth-20261205/Verified10/` 保留底→顶、顶→底、侧边停稳、快速拖拽松手四组 10 fps PNG、逐帧 `arm-pose.csv` 与 `Player.log`。三条自主路径接近满伸时的最长连续停步均为 `0`；四组均通过 `Tools/verify_source_motion.py` 和 `Tools/verify_reach_margin.py`，末端误差 `0`、杆段弦长比 `1`、轨道最大速度约 `9.033` 世界单位/秒、硬杆长附近采样 `0`。代表帧：`Verified10/BottomToTopNoCursor/frame-0018.png`、`Verified10/SideRouteClearCursor/frame-0010.png`。此验收针对底座停走、连接与可达性；没有声称原版录像的每帧节奏已完全重合。
+- **构建与发布**：`Builds/CarriageSmooth-20261205/Build.log` 含 `Build Finished, Result: Success.`；临时播放器位于 `C:/Users/47317/AppData/Local/Temp/DesktopIterator-CarriageSmooth-20261205/`。已覆盖 `Iterator_Build/`，其程序集 SHA-256 为 `46A017066C23D468A8EECD7A4E310F99D1CA98956089B419FF8027F431972AC3`；安装后透明窗口截图和日志在 `Builds/CarriageSmooth-20261205/ReleaseCheck/`。旧播放器备份在 `C:/Users/47317/AppData/Local/Temp/DesktopIterator-before-carriage-smooth-20261205/`，本轮代码备份在 `Builds/CarriageSmooth-20261205/Backups/`。项目内仅保留一个可运行的 `Iterator_Build/DesktopIterator.exe`。

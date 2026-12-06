@@ -25,6 +25,10 @@ public sealed class PuppetHeadGraphics : MonoBehaviour
     public Color hardwareHighlightColor = new Color(0.402f, 0.386f, 0.352f);
     public Color eyeColor = Color.white;
 
+    [Header("Halo wall palette")]
+    public Color haloWallLight = new Color(0.92f, 0.41f, 0.29f);
+    public Color haloWallShade = new Color(0.39f, 0.20f, 0.22f);
+
     [Header("Scale")]
     [Min(1f)] public float pixelsPerUnit = 100f;
     [Tooltip("Scale multiplier relative to Rain World's source pixel dimensions.")]
@@ -92,9 +96,8 @@ public sealed class PuppetHeadGraphics : MonoBehaviour
         PrepareEyes();
         ready = true;
 
-        // The source halo is a separate projection centered behind the head.
-        // Keep it on its own renderer so its wide additive light stays behind
-        // the puppet, arm, and cable layers.
+        // Attach the geometry to the head. The camera composites the room
+        // projection before drawing the puppet, arm, and cables.
         GameObject haloObject = new GameObject("Five Pebbles Halo");
         haloObject.transform.SetParent(transform, false);
         haloObject.AddComponent<OracleHaloGraphics>();

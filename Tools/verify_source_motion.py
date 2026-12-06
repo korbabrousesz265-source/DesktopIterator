@@ -22,11 +22,12 @@ def rail_distance(track: float, width: float, height: float) -> float:
     return sum(lengths[:edge]) + (track - edge) * lengths[edge]
 
 
-def check_capture(folder: Path, target: tuple[float, float] | None) -> None:
+def check_capture(folder: Path, target: tuple[float, float] | None,
+                  min_frames: int) -> None:
     with (folder / "arm-pose.csv").open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
     frames = sorted(folder.glob("frame-*.png"))
-    assert len(rows) > 100 and len(frames) >= 40, folder
+    assert len(rows) > 100 and len(frames) >= min_frames, folder
     assert (folder / "Player.log").is_file(), folder
 
     with frames[0].open("rb") as frame:
@@ -54,6 +55,8 @@ def check_capture(folder: Path, target: tuple[float, float] | None) -> None:
                 (float(second["bodyX"]), float(second["bodyY"])),
             ),
             time,
+            dt,
+            second["dragging"] == "True",
         ))
         before = rail_distance(float(first["track"]), width, height)
         after = rail_distance(float(second["track"]), width, height)
@@ -65,15 +68,18 @@ def check_capture(folder: Path, target: tuple[float, float] | None) -> None:
                 and delta * int(second["routeDirection"]) < -0.001):
             reverse_steps += 1
 
-    max_body_step = max(step for step, _ in body_steps)
+    max_body_step = max(step for step, _, _, _ in body_steps)
     max_rail_speed = max(rail_speeds)
     assert max_rail_speed <= 9.1, (folder, max_rail_speed)
     assert reverse_steps == 0, (folder, reverse_steps)
-    assert max_body_step <= (0.35 if target is None else 0.15), (folder, max_body_step)
+    assert all(
+        step <= (13.0 * (dt + 0.025) + 0.01 if dragging else 0.15)
+        for step, _, dt, dragging in body_steps
+    ), (folder, max_body_step)
 
     if target is None:
         assert {row["dragging"] for row in rows} == {"True", "False"}, folder
-        assert max((step for step, time in body_steps if time > 2.6), default=0) < 0.15, folder
+        assert max((step for step, time, _, _ in body_steps if time > 2.6), default=0) < 0.15, folder
     else:
         last = rows[-1]
         error = math.dist((float(last["bodyX"]), float(last["bodyY"])), target)
@@ -89,9 +95,10 @@ def check_capture(folder: Path, target: tuple[float, float] | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("capture_root", type=Path)
+    parser.add_argument("--min-frames", type=int, default=40)
     args = parser.parse_args()
     for name, target in CASES.items():
-        check_capture(args.capture_root / name, target)
+        check_capture(args.capture_root / name, target, args.min_frames)
     print("source motion validation passed")
 
 

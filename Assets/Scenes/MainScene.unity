@@ -597,6 +597,8 @@ MonoBehaviour:
   hardwareColor: {r: 0.335, g: 0.318, b: 0.288, a: 1}
   hardwareHighlightColor: {r: 0.402, g: 0.386, b: 0.352, a: 1}
   eyeColor: {r: 1, g: 1, b: 1, a: 1}
+  haloWallLight: {r: 0.92, g: 0.41, b: 0.29, a: 1}
+  haloWallShade: {r: 0.39, g: 0.2, b: 0.22, a: 1}
   pixelsPerUnit: 100
   detailScale: 1
   headRadiusPx: 5

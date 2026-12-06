@@ -1,26 +1,26 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 
 // Reconstructs the conscious Five Pebbles halo from OracleGraphics.Halo.
 [DefaultExecutionOrder(39)]
-[RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
 public sealed class OracleHaloGraphics : MonoBehaviour
 {
     private const float SimulationStep = 1f / 40f;
     private const int ConnectionCount = 20;
     private const int ConnectionSegments = 20;
     private static readonly int[] RingCounts = { 10, 30, 60 };
+    private static readonly int CoverageTarget = Shader.PropertyToID("_DesktopHaloCoverage");
+    private static readonly int CoverageWorldToClip = Shader.PropertyToID("_CoverageWorldToClip");
+    private static readonly int WallLight = Shader.PropertyToID("_WallLight");
+    private static readonly int WallShade = Shader.PropertyToID("_WallShade");
+    private const CameraEvent ProjectionEvent = CameraEvent.BeforeForwardOpaque;
 
     [Header("Rain World scale")]
     [Min(1f)] public float pixelsPerUnit = 100f;
     [Min(0.1f)] public float detailScale = 1f;
-
-    [Header("Five Pebbles palette")]
-    public Color glowColor = new Color(1f, 0.6f, 0f, 1f); // HSL(0.1, 1, 0.5)
-
-    [Header("Layering")]
-    public int sortingOrder = -20;
 
     private readonly List<Vector3> vertices = new List<Vector3>(6000);
     private readonly List<Color> colors = new List<Color>(6000);
@@ -42,6 +42,8 @@ public sealed class OracleHaloGraphics : MonoBehaviour
     private Camera mainCamera;
     private Mesh haloMesh;
     private Material haloMaterial;
+    private CommandBuffer projectionCommands;
+    private GraphicsFormat coverageFormat;
     private System.Random random;
     private Vector2 currentCenter;
     private float accumulator;
@@ -81,19 +83,39 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
         haloMesh = new Mesh { name = "Five Pebbles halo projection" };
         haloMesh.MarkDynamic();
-        GetComponent<MeshFilter>().sharedMesh = haloMesh;
-
-        Shader shader = Shader.Find("DesktopIterator/AdditiveGlow");
-        if (shader == null)
-            shader = Shader.Find("Sprites/Default");
-        haloMaterial = new Material(shader);
-        MeshRenderer meshRenderer = GetComponent<MeshRenderer>();
-        meshRenderer.sharedMaterial = haloMaterial;
-        meshRenderer.sortingOrder = sortingOrder;
-        meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        meshRenderer.receiveShadows = false;
+        Shader shader = Resources.Load<Shader>("HaloProjection");
+        if (shader != null && shader.isSupported && mainCamera != null)
+        {
+            haloMaterial = new Material(shader);
+            if (headGraphics != null)
+            {
+                // The receiver pass takes display-space palette values.
+                haloMaterial.SetVector(WallLight, headGraphics.haloWallLight);
+                haloMaterial.SetVector(WallShade, headGraphics.haloWallShade);
+            }
+            projectionCommands = new CommandBuffer { name = "Halo background projection" };
+            coverageFormat = SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, GraphicsFormatUsage.Blend)
+                ? GraphicsFormat.R8_UNorm
+                : GraphicsFormat.R8G8B8A8_UNorm;
+        }
+        else
+        {
+            Debug.LogWarning("Halo projection requires its shader and a main camera.", this);
+        }
 
         InitializeProjection();
+    }
+
+    private void OnEnable()
+    {
+        if (projectionCommands != null && mainCamera != null)
+            mainCamera.AddCommandBuffer(ProjectionEvent, projectionCommands);
+    }
+
+    private void OnDisable()
+    {
+        if (projectionCommands != null && mainCamera != null)
+            mainCamera.RemoveCommandBuffer(ProjectionEvent, projectionCommands);
     }
 
     private void InitializeProjection()
@@ -153,6 +175,36 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
         GetHaloCenter(out currentCenter);
         DrawProjection(accumulator / SimulationStep);
+        RecordProjection();
+    }
+
+    private void RecordProjection()
+    {
+        if (projectionCommands == null || mainCamera == null)
+            return;
+
+        projectionCommands.Clear();
+        if (mainCamera.pixelWidth <= 0 || mainCamera.pixelHeight <= 0)
+            return;
+
+        // Resolve subpixel coverage before shading so a narrow fading curve
+        // remains legible without increasing its peak brightness.
+        var mask = new RenderTextureDescriptor(mainCamera.pixelWidth, mainCamera.pixelHeight, coverageFormat, 0)
+        {
+            msaaSamples = 4
+        };
+        mask.msaaSamples = Mathf.Max(1, SystemInfo.GetRenderTextureSupportedMSAASampleCount(mask));
+        haloMaterial.SetMatrix(CoverageWorldToClip,
+            GL.GetGPUProjectionMatrix(mainCamera.projectionMatrix, true) * mainCamera.worldToCameraMatrix);
+
+        projectionCommands.GetTemporaryRT(CoverageTarget, mask, FilterMode.Point);
+        projectionCommands.SetRenderTarget(CoverageTarget);
+        projectionCommands.ClearRenderTarget(false, true, Color.clear);
+        projectionCommands.DrawMesh(haloMesh, Matrix4x4.identity, haloMaterial, 0, 0);
+        // Composite at the start of the camera's color passes so the puppet,
+        // arm, cables and pearls naturally cover their projection.
+        projectionCommands.Blit(CoverageTarget, BuiltinRenderTextureType.CameraTarget, haloMaterial, 1);
+        projectionCommands.ReleaseTemporaryRT(CoverageTarget);
     }
 
     private void SimulateStep()
@@ -267,16 +319,14 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         triangles.Clear();
 
         Vector2 center = currentCenter;
-        Color orange = glowColor.linear;
-
         float expanded = Mathf.Lerp(previousExpand, expand, interpolation);
         float offset = Mathf.Lerp(previousPush, push, interpolation);
         float bright = Mathf.Lerp(previousWhite, white, interpolation);
         float innerRadius = HaloRadius(0f, expanded, offset);
         float outerRadius = HaloRadius(1f, expanded, offset);
 
-        DrawRing(center, innerRadius, Pixel(0.9f), orange, 0.7f + 0.3f * bright);
-        DrawRing(center, outerRadius, Pixel(0.75f), orange, 0.65f + 0.35f * bright);
+        DrawRing(center, innerRadius, Pixel(0.9f), 0.7f + 0.3f * bright);
+        DrawRing(center, outerRadius, Pixel(0.75f), 0.65f + 0.35f * bright);
 
         for (int ring = 0; ring < RingCounts.Length; ring++)
         {
@@ -292,7 +342,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
                 Vector2 direction = DirectionFromDegrees(angle);
                 Vector2 position = center + direction * radius;
                 float height = Pixel(8f * amount);
-                DrawPixel(position, direction, Pixel(4f), height, orange, 0.95f);
+                DrawPixel(position, direction, Pixel(4f), height, 0.95f);
             }
         }
 
@@ -300,21 +350,17 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         {
             float light = Mathf.Lerp(previousConnectionLight[i], connectionLight[i], interpolation);
             if (light > 0.025f)
-                DrawConnection(center, i, light, expanded, offset, orange);
+                DrawConnection(center, i, light, expanded, offset);
         }
 
         haloMesh.Clear();
-        // Geometry is assembled in world space so it can follow the animated
-        // puppet directly; MeshFilter vertices must be local to this head child.
-        for (int i = 0; i < vertices.Count; i++)
-            vertices[i] = transform.InverseTransformPoint(vertices[i]);
         haloMesh.SetVertices(vertices);
         haloMesh.SetColors(colors);
         haloMesh.SetTriangles(triangles, 0, true);
         haloMesh.RecalculateBounds();
     }
 
-    private void DrawRing(Vector2 center, float radius, float width, Color color, float alpha)
+    private void DrawRing(Vector2 center, float radius, float width, float alpha)
     {
         const int segments = 128;
         Vector2 previous = center + Vector2.right * radius;
@@ -322,12 +368,12 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         {
             float angle = i * Mathf.PI * 2f / segments;
             Vector2 current = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius;
-            DrawBeam(previous, current, width, color, alpha);
+            DrawBeam(previous, current, width, alpha);
             previous = current;
         }
     }
 
-    private void DrawConnection(Vector2 center, int index, float light, float expanded, float offset, Color color)
+    private void DrawConnection(Vector2 center, int index, float light, float expanded, float offset)
     {
         Vector2 stuck = connectionPoints[index];
         Vector2 direction = (stuck - center).normalized;
@@ -350,12 +396,12 @@ public sealed class OracleHaloGraphics : MonoBehaviour
             Vector2 side = new Vector2(-tangent.y, tangent.x) * halfWidth;
             Vector2 back = tangent * (delta.magnitude * 0.3f);
             int row = vertices.Count;
-            Color tint = new Color(color.r, color.g, color.b, 0.8f * light);
+            Color coverage = new Color(0f, 0f, 0f, 0.8f * light);
             vertices.Add(point - back - side);
             vertices.Add(point - back + side);
             vertices.Add(point - side);
             vertices.Add(point + side);
-            colors.Add(tint); colors.Add(tint); colors.Add(tint); colors.Add(tint);
+            colors.Add(coverage); colors.Add(coverage); colors.Add(coverage); colors.Add(coverage);
 
             // Rain World's MakeLongMesh is a continuous strip: each sample has
             // a 30%-span join quad, and adjacent rows stitch the remaining span.
@@ -400,7 +446,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         triangles.Add(row); triangles.Add(previousRow + 3); triangles.Add(row + 1);
     }
 
-    private void DrawPixel(Vector2 center, Vector2 radial, float width, float height, Color color, float alpha)
+    private void DrawPixel(Vector2 center, Vector2 radial, float width, float height, float alpha)
     {
         if (height <= 0.00001f)
             return;
@@ -412,24 +458,24 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         Vector2 b = center - halfHeight + halfWidth;
         Vector2 c = center + halfHeight - halfWidth;
         Vector2 d = center + halfHeight + halfWidth;
-        AppendQuad(a, b, c, d, color, alpha);
+        AppendQuad(a, b, c, d, alpha);
     }
 
-    private void DrawBeam(Vector2 start, Vector2 end, float width, Color color, float alpha)
+    private void DrawBeam(Vector2 start, Vector2 end, float width, float alpha)
     {
         Vector2 delta = end - start;
         if (delta.sqrMagnitude < 1e-10f || width <= 0.00001f)
             return;
         Vector2 side = new Vector2(-delta.y, delta.x).normalized * (width * 0.5f);
-        AppendQuad(start - side, start + side, end - side, end + side, color, alpha);
+        AppendQuad(start - side, start + side, end - side, end + side, alpha);
     }
 
-    private void AppendQuad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color color, float alpha)
+    private void AppendQuad(Vector2 a, Vector2 b, Vector2 c, Vector2 d, float alpha)
     {
         int first = vertices.Count;
-        Color tint = new Color(color.r, color.g, color.b, alpha);
+        Color coverage = new Color(0f, 0f, 0f, alpha);
         vertices.Add(a); vertices.Add(b); vertices.Add(c); vertices.Add(d);
-        colors.Add(tint); colors.Add(tint); colors.Add(tint); colors.Add(tint);
+        colors.Add(coverage); colors.Add(coverage); colors.Add(coverage); colors.Add(coverage);
         triangles.Add(first); triangles.Add(first + 1); triangles.Add(first + 2);
         triangles.Add(first + 2); triangles.Add(first + 1); triangles.Add(first + 3);
     }
@@ -487,6 +533,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
 
     private void OnDestroy()
     {
+        projectionCommands?.Release();
         if (haloMesh != null)
             Destroy(haloMesh);
         if (haloMaterial != null)
