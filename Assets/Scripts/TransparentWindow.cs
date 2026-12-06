@@ -1,12 +1,10 @@
 using System;
+using System.Collections;
 using System.Runtime.InteropServices;
 using UnityEngine;
 
 public class TransparentWindow : MonoBehaviour
 {
-    [DllImport("user32.dll")]
-    private static extern IntPtr FindWindow(string className, string windowName);
-
     [DllImport("user32.dll")]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, uint dwNewLong);
 
@@ -35,19 +33,25 @@ public class TransparentWindow : MonoBehaviour
 
     // 【新增】表示将窗口置于最顶层的句柄
     private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+    private const uint SWP_FRAMECHANGED = 0x0020;
+    private const uint SWP_NO_SIZE_MOVE_OR_ACTIVATE = 0x0013;
 
     private IntPtr hWnd;
     private Camera mainCam;
     private PuppetDrag puppetDrag;
     private SSRoomPearls roomPearls;
+    private ShowMediaSettings mediaSettings;
     private bool isClickThrough = false;
+    private bool alwaysOnTop = true;
 
-    void Start()
+    IEnumerator Start()
     {
         Application.runInBackground = true;
         mainCam = Camera.main;
         puppetDrag = FindAnyObjectByType<PuppetDrag>();
         roomPearls = FindAnyObjectByType<SSRoomPearls>();
+        mediaSettings = FindAnyObjectByType<ShowMediaSettings>();
 
         // 【新增】强制让 Unity 的内部渲染分辨率等于你物理显示器的分辨率
         int screenWidth = Screen.currentResolution.width;
@@ -55,20 +59,36 @@ public class TransparentWindow : MonoBehaviour
         Screen.SetResolution(screenWidth, screenHeight, FullScreenMode.Windowed);
 
 #if !UNITY_EDITOR
-        hWnd = FindWindow(null, Application.productName);
-
-        if (hWnd != IntPtr.Zero)
+        // Unity applies Screen.SetResolution at the end of the frame. Set the
+        // native frame afterwards, against this player's own window.
+        using (var process = System.Diagnostics.Process.GetCurrentProcess())
         {
-            MARGINS margins = new MARGINS { cxLeftWidth = -1 };
-            DwmExtendFrameIntoClientArea(hWnd, ref margins);
-
-            SetWindowLong(hWnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-            SetWindowLong(hWnd, GWL_EXSTYLE, WS_EX_LAYERED);
-
-            // 【新增】强制把窗口移动到屏幕左上角(0,0)，撑满宽高，并保持在所有窗口的最顶层
-            SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, screenWidth, screenHeight, 0);
+            do
+            {
+                yield return null;
+                process.Refresh();
+                hWnd = process.MainWindowHandle;
+            } while (hWnd == IntPtr.Zero);
         }
+
+        SetWindowLong(hWnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowLong(hWnd, GWL_EXSTYLE, WS_EX_LAYERED);
+        SetWindowPos(hWnd, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0,
+            screenWidth, screenHeight, SWP_FRAMECHANGED);
+
+        MARGINS margins = new MARGINS { cxLeftWidth = -1 };
+        DwmExtendFrameIntoClientArea(hWnd, ref margins);
+#else
+        yield break;
 #endif
+    }
+
+    internal void SetAlwaysOnTop(bool value)
+    {
+        alwaysOnTop = value;
+        if (hWnd != IntPtr.Zero)
+            SetWindowPos(hWnd, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                SWP_NO_SIZE_MOVE_OR_ACTIVATE);
     }
 
     void Update()
@@ -81,7 +101,11 @@ public class TransparentWindow : MonoBehaviour
 
             bool inPuppetGrabArea = puppetDrag != null && puppetDrag.IsCursorWithinGrabRadius;
             bool inPearlGrabArea = roomPearls != null && roomPearls.CanGrabAt(mousePos);
-            if (hit != null || inPuppetGrabArea || inPearlGrabArea || (!isClickThrough && Input.GetMouseButton(0)))
+            bool inProjection = mediaSettings != null && mediaSettings.ContainsPointer(Input.mousePosition);
+            bool inProjectionTrigger = mediaSettings != null && mediaSettings.ContainsPuppet(Input.mousePosition);
+            bool holdingButton = Input.GetMouseButton(0) || Input.GetMouseButton(1);
+            if (hit != null || inPuppetGrabArea || inPearlGrabArea || inProjection || inProjectionTrigger ||
+                (!isClickThrough && holdingButton))
             {
                 if (isClickThrough)
                 {

@@ -81,6 +81,16 @@
 
 源码设置的 pause 数值是游戏更新 tick，不能在未知帧率条件下直接当作秒数。投影新建时播放 `SS_AI_Image`；推进到后续图片时先 Destroy 前一个对象。标准序列完成后切回对话行为，图片对象被清理。
 
+### 桌面版原版放映
+
+实现对应本机 v1.11.8 的 `SSOracleMeetWhite`、`ProjectedImage` 和 `RoomCamera`。REA 成员证据为 `ev_6019824007a9af2491c25025e0493581db1cd5ff6d1a8f73a41bf118bf3154f0`。公开的 `SS_AI` 第一段放映截图里，白色边框和青绿色细节沿墙板在不同深度断开或错位，下部跨过门槛，人物位于画幅右边。截图的录制版本和片段时间点待确认。[原版画面](https://www.reddit.com/r/rainworld/comments/1vtkuwb/5p_projections/)
+
+桌面版在「行为」页可播放这三段图片，鼠标在放映中充当原版的玩家位置。四张插画和 `ss_ai_1.png` 与本机原版文件逐字节相同，音效来自原版 `loadedsoundeffects` 的 `beep4A/B`。按 40 Hz 计算选点、抖动、停留和换图，并插值图片的位置与透明度。桌面房间坐标仍映射到整个视口，图片按原游戏相机的 768 像素高度保持比例，在视口边界内绘制。地形邻近度从房间格子计算，人偶移动沿用桌面机械臂的可达范围。[放映代码](../Assets/Scripts/NativeShowMedia.cs)
+
+原版图片读 `Projection.shader` 的 `_LevelTex` 和房间前序 `_GrabTexture`。桌面版沿用原始深度编码和光照方向，取样前景相机捕获的透明度来表示已绘制实体的覆盖。桌面接收面本身透明。Halo 走房间遮罩合成的桌面适配路径。[图片投影着色器](../Assets/Resources/NativeShowMedia/ImageProjection.shader)
+
+右键打开时，设置菜单先绘制到透明纹理，再和原版四张插画一样交给 `ShowMediaProjection`。取样前序画面、墙面深度、遮挡和位置偏移均复用同一个着色器。鼠标使用该着色器计算光标位置对应的源图像像素，按钮区域和墙面遮挡随画面同步。[投影绘制](../Assets/Scripts/ShowMediaProjection.cs) · [按钮命中计算](../Assets/Scripts/ProjectedMenuRaycaster.cs)
+
 ### MSC 与角色分支
 
 **VERIFIED：**

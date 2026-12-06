@@ -21,6 +21,9 @@ public sealed class OracleHaloGraphics : MonoBehaviour
     [Header("Rain World scale")]
     [Min(1f)] public float pixelsPerUnit = 100f;
     [Min(0.1f)] public float detailScale = 1f;
+    internal bool ShowHalo { get; set; } = true;
+    internal bool ShowPulses { get; set; } = true;
+    internal bool MediaSuppressesPulses { get; set; }
 
     private readonly List<Vector3> vertices = new List<Vector3>(6000);
     private readonly List<Color> colors = new List<Color>(6000);
@@ -174,7 +177,8 @@ public sealed class OracleHaloGraphics : MonoBehaviour
             return;
 
         GetHaloCenter(out currentCenter);
-        DrawProjection(accumulator / SimulationStep);
+        if (ShowHalo)
+            DrawProjection(accumulator / SimulationStep);
         RecordProjection();
     }
 
@@ -184,7 +188,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
             return;
 
         projectionCommands.Clear();
-        if (mainCamera.pixelWidth <= 0 || mainCamera.pixelHeight <= 0)
+        if (!ShowHalo || mainCamera.pixelWidth <= 0 || mainCamera.pixelHeight <= 0)
             return;
 
         // Resolve subpixel coverage before shading so a narrow fading curve
@@ -217,7 +221,7 @@ public sealed class OracleHaloGraphics : MonoBehaviour
         {
             previousConnectionLight[i] = connectionLight[i];
             connectionLight[i] *= 0.9f;
-            if (NextFloat() < connectionFireChance / 40f)
+            if (NextFloat() < connectionFireChance / 40f && !MediaSuppressesPulses)
                 connectionLight[i] = 1f;
         }
         if (NextFloat() < 1f / 60f)
@@ -346,12 +350,13 @@ public sealed class OracleHaloGraphics : MonoBehaviour
             }
         }
 
-        for (int i = 0; i < ConnectionCount; i++)
-        {
-            float light = Mathf.Lerp(previousConnectionLight[i], connectionLight[i], interpolation);
-            if (light > 0.025f)
-                DrawConnection(center, i, light, expanded, offset);
-        }
+        if (ShowPulses)
+            for (int i = 0; i < ConnectionCount; i++)
+            {
+                float light = Mathf.Lerp(previousConnectionLight[i], connectionLight[i], interpolation);
+                if (light > 0.025f)
+                    DrawConnection(center, i, light, expanded, offset);
+            }
 
         haloMesh.Clear();
         haloMesh.SetVertices(vertices);

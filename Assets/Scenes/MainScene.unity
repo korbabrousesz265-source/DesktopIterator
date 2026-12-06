@@ -1806,7 +1806,7 @@ Camera:
   m_Depth: 0
   m_CullingMask:
     serializedVersion: 2
-    m_Bits: 4294967295
+    m_Bits: 4294967039
   m_RenderingPath: -1
   m_TargetTexture: {fileID: 0}
   m_TargetDisplay: 0
@@ -1911,6 +1911,7 @@ GameObject:
   - component: {fileID: 1994669555}
   - component: {fileID: 1994669556}
   - component: {fileID: 1994669557}
+  - component: {fileID: 1994669558}
   m_Layer: 0
   m_Name: IteratorPuppet
   m_TagString: Untagged
@@ -2074,6 +2075,18 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 03d05cec257f4bc392c76f5efa9b3e41, type: 3}
   m_Name:
   m_EditorClassIdentifier: Assembly-CSharp::SSRoomPearls
+--- !u!114 &1994669558
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1994669551}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7dbab507e1674b0a91ad6e563865918f, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Assembly-CSharp::ShowMediaSettings
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

@@ -35,6 +35,7 @@ public sealed class SSRoomPearls : MonoBehaviour
     private string[] solidRows;
     private IteratorPearl heldPearl;
     private bool ownsPress;
+    internal ShowMediaSettings MediaSettings { private get; set; }
     private Vector2 grabOffset;
     private float accumulator;
     private Vector2 lastOrbitCenter;
@@ -220,7 +221,8 @@ public sealed class SSRoomPearls : MonoBehaviour
             heldPearl = null;
             ownsPress = false;
         }
-        if (!Input.GetMouseButtonDown(0))
+        if (!Input.GetMouseButtonDown(0) ||
+            (MediaSettings != null && MediaSettings.ContainsPointer(Input.mousePosition)))
             return;
         heldPearl = FindPearlAt(pointer);
         if (heldPearl == null)
@@ -330,8 +332,32 @@ public sealed class SSRoomPearls : MonoBehaviour
         Vector2 uv = roomPoint / brain.RoomSizePixels;
         int x = Mathf.Clamp((int)(uv.x * SourceWidth), 0, SourceWidth - 1);
         int y = Mathf.Clamp((int)(uv.y * SourceHeight), 0, SourceHeight - 1);
-        return y < solidRows.Length && x < solidRows[y].Length && solidRows[y][x] == '#';
+        return IsSolidTile(x, y);
     }
+
+    internal int TerrainProximity(Vector2 roomPoint, int maximum)
+    {
+        if (solidRows == null)
+            return maximum;
+        Vector2 uv = roomPoint / brain.RoomSizePixels;
+        int x = Mathf.Clamp((int)(uv.x * SourceWidth), 0, SourceWidth - 1);
+        int y = Mathf.Clamp((int)(uv.y * SourceHeight), 0, SourceHeight - 1);
+        if (IsSolidTile(x, y))
+            return 0;
+        for (int distance = 1; distance < maximum; distance++)
+        {
+            for (int dx = -distance; dx <= distance; dx++)
+                if (IsSolidTile(x + dx, y - distance) || IsSolidTile(x + dx, y + distance))
+                    return distance;
+            for (int dy = 1 - distance; dy < distance; dy++)
+                if (IsSolidTile(x - distance, y + dy) || IsSolidTile(x + distance, y + dy))
+                    return distance;
+        }
+        return maximum;
+    }
+
+    private bool IsSolidTile(int x, int y) => x < 0 || x >= SourceWidth || y < 0 || y >= SourceHeight ||
+        (y < solidRows.Length && x < solidRows[y].Length && solidRows[y][x] == '#');
 
     internal static Vector2 Direction(float degrees)
     {
