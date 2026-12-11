@@ -79,7 +79,9 @@ public sealed class ShowMediaSettings : MonoBehaviour
 
     private void Update()
     {
-        if (Input.GetMouseButtonDown(1) && !brain.IsBeingDragged &&
+        bool studying = pearls != null && pearls.Study != null && pearls.Study.Active;
+        if (!studying && Input.GetMouseButtonDown(1) && !brain.IsBeingDragged &&
+            (pearls == null || pearls.Study == null || !pearls.Study.ContainsPointer(Input.mousePosition)) &&
             !Input.GetMouseButton(0) && ContainsPuppet(Input.mousePosition))
         {
             if (open || (slides != null && slides.IsPlaying))
@@ -87,7 +89,7 @@ public sealed class ShowMediaSettings : MonoBehaviour
             else
                 Open();
         }
-        else if (Input.GetKeyDown(KeyCode.Escape))
+        else if (!studying && Input.GetKeyDown(KeyCode.Escape))
         {
             Close();
         }

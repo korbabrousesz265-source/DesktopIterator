@@ -48,7 +48,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         get => remixMeditation;
         set => remixMeditation = value;
     }
-    internal Vector2 Destination => nextPos;
+    internal Vector2 Destination => IsBeingDragged ? currentGetTo : nextPos;
     internal float SettledDuration => settledDuration;
     internal Vector2 CursorWorldPoint => targetCamera != null ? GetCursorWorldPoint() : Vector2.zero;
     internal Vector2 RoomSizePixels => new Vector2(Mathf.Max(1, roomSizeInTiles.x), Mathf.Max(1, roomSizeInTiles.y)) * 20f;
@@ -63,6 +63,8 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     private const float FaceClearancePixels = 34f;
     private const float RetreatStepPixels = 45f;
     private const float GlanceWeight = 0.17f;
+    private const float ManualReplanDistance = 0.85f;
+    private const float ManualReplanCooldown = 0.18f;
 
     private Vector2 currentGetTo;
     private Vector2 lastPos;
@@ -81,6 +83,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     private float closeHoverTimer;
     private float observationTimer;
     private float settledDuration;
+    private float manualReplanTimer;
     private bool encounterHandled;
     private bool retreatUsed;
     private bool approachPending;
@@ -123,9 +126,24 @@ public sealed class SSOraclePetBrain : MonoBehaviour
         if (Mode == BehaviorMode.ShowMedia)
             return;
 
-        if (IsBeingDragged || syncAfterDrag)
+        if (syncAfterDrag)
         {
             HoldCurrentPosition();
+            GazePoint = head.position;
+            AttentionWeight = 0f;
+            return;
+        }
+
+        if (IsBeingDragged)
+        {
+            manualReplanTimer = Mathf.Max(0f, manualReplanTimer - Time.deltaTime);
+            movementAccumulator += Mathf.Min(Time.deltaTime, 0.1f);
+            float manualStep = 1f / SourceTicksPerSecond;
+            while (movementAccumulator >= manualStep)
+            {
+                movementAccumulator -= manualStep;
+                AdvanceRoomPath();
+            }
             GazePoint = head.position;
             AttentionWeight = 0f;
             return;
@@ -175,8 +193,33 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
     public void BeginManualDrag()
     {
+        syncAfterDrag = false;
         IsBeingDragged = true;
+        manualReplanTimer = 0f;
         observedPearl = null;
+        HoldCurrentPosition();
+        if (arm != null)
+            arm.HoldBodyAtCurrentPosition();
+    }
+
+    public void SetManualDestination(Vector2 destination)
+    {
+        if (!IsBeingDragged)
+            return;
+
+        destination = ClampToRoom(destination);
+        if (Vector2.Distance(nextPos, destination) < 0.02f)
+            return;
+
+        if (pathProgression >= 1f ||
+            (manualReplanTimer <= 0f &&
+             Vector2.Distance(nextPos, destination) >= ManualReplanDistance))
+        {
+            SetNewDestination(destination, destination - (Vector2)transform.position);
+            manualReplanTimer = ManualReplanCooldown;
+        }
+        else
+            nextPos = destination;
     }
 
     internal void SetShowMedia(bool showing)
@@ -216,7 +259,11 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
     public void EndManualDrag()
     {
+        if (!IsBeingDragged)
+            return;
         IsBeingDragged = false;
+        if (arm != null)
+            arm.HoldBodyAtCurrentPosition();
         syncAfterDrag = true;
         RestingMode = BehaviorMode.Idle;
         Mode = BehaviorMode.Idle;

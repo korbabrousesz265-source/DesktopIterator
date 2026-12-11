@@ -102,9 +102,11 @@ public class TransparentWindow : MonoBehaviour
             bool inPuppetGrabArea = puppetDrag != null && puppetDrag.IsCursorWithinGrabRadius;
             bool inPearlGrabArea = roomPearls != null && roomPearls.CanGrabAt(mousePos);
             bool inProjection = mediaSettings != null && mediaSettings.ContainsPointer(Input.mousePosition);
+            bool inStudy = roomPearls != null && roomPearls.Study != null &&
+                           roomPearls.Study.ContainsPointer(Input.mousePosition);
             bool inProjectionTrigger = mediaSettings != null && mediaSettings.ContainsPuppet(Input.mousePosition);
             bool holdingButton = Input.GetMouseButton(0) || Input.GetMouseButton(1);
-            if (hit != null || inPuppetGrabArea || inPearlGrabArea || inProjection || inProjectionTrigger ||
+            if (hit != null || inPuppetGrabArea || inPearlGrabArea || inProjection || inStudy || inProjectionTrigger ||
                 (!isClickThrough && holdingButton))
             {
                 if (isClickThrough)

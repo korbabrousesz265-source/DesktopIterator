@@ -90,6 +90,15 @@ public class OracleArm : MonoBehaviour
     private const float CorridorLookAhead = 0.65f;
     private const float RadialResponse = 0.65f;
 
+    public void HoldBodyAtCurrentPosition()
+    {
+        dragTarget = null;
+        crossingRoute = carriageMoving = false;
+        carriageVelocity = 0f;
+        routeSocket = AttachmentPosition;
+        bodyVelocity = Vector2.zero;
+    }
+
     private float GamePixel => 1f / Mathf.Max(1f, roomPixelsPerUnit);
 
     private void Start()

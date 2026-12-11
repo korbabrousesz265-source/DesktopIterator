@@ -35,8 +35,12 @@ public sealed class SSRoomPearls : MonoBehaviour
     private string[] solidRows;
     private IteratorPearl heldPearl;
     private bool ownsPress;
+    internal StudyPearlLearning Study { get; private set; }
     internal ShowMediaSettings MediaSettings { private get; set; }
     private Vector2 grabOffset;
+    private Vector2 grabOrigin;
+    private Vector2 pressScreen;
+    private bool movedPearl;
     private float accumulator;
     private Vector2 lastOrbitCenter;
     private Vector2 orbitCenter;
@@ -73,6 +77,7 @@ public sealed class SSRoomPearls : MonoBehaviour
 
         lastOrbitCenter = GetOrbitCenter();
         SetUpMarbles();
+        Study = gameObject.AddComponent<StudyPearlLearning>();
     }
 
     public IteratorPearl CreateDataPearl(Vector2 worldPosition, Color color)
@@ -82,6 +87,12 @@ public sealed class SSRoomPearls : MonoBehaviour
         IteratorPearl pearl = CreatePearl(worldPosition, color, 0, null);
         loosePearls.Add(pearl);
         return pearl;
+    }
+
+    internal void RemoveDataPearl(IteratorPearl pearl)
+    {
+        if (loosePearls.Remove(pearl) && pearl != null)
+            Destroy(pearl.gameObject);
     }
 
     private void SetUpMarbles()
@@ -184,7 +195,7 @@ public sealed class SSRoomPearls : MonoBehaviour
             0, SpriteMeshType.FullRect);
     }
 
-    internal bool CanGrabAt(Vector2 point) => FindPearlAt(point) != null;
+    internal bool CanGrabAt(Vector2 point) => (Study == null || !Study.Active) && FindPearlAt(point) != null;
 
     private IteratorPearl FindPearlAt(Vector2 point)
     {
@@ -200,7 +211,7 @@ public sealed class SSRoomPearls : MonoBehaviour
 
         void Consider(IteratorPearl pearl)
         {
-            if (pearl == null)
+            if (pearl == null || pearl.Held)
                 return;
             float distance = Vector2.Distance(point, pearl.transform.position);
             if (distance >= closest)
@@ -217,17 +228,35 @@ public sealed class SSRoomPearls : MonoBehaviour
         Vector2 pointer = brain.CursorWorldPoint;
         if (!Input.GetMouseButton(0))
         {
-            heldPearl?.Release();
+            if (heldPearl != null)
+            {
+                bool dragged = movedPearl || Vector2.Distance(Input.mousePosition, pressScreen) >= 4f;
+                bool transferred = dragged && Study != null &&
+                    Study.TryReceive(heldPearl, pointer + grabOffset, grabOrigin);
+                if (!transferred)
+                    heldPearl.Release();
+            }
             heldPearl = null;
             ownsPress = false;
+            Study?.UpdateReceivingHint(null, pointer);
         }
+        else if (heldPearl != null)
+        {
+            movedPearl |= Vector2.Distance(Input.mousePosition, pressScreen) >= 4f;
+            Study?.UpdateReceivingHint(movedPearl ? heldPearl : null, pointer + grabOffset);
+        }
+
         if (!Input.GetMouseButtonDown(0) ||
+            (Study != null && (Study.Active || Study.ContainsPointer(Input.mousePosition))) ||
             (MediaSettings != null && MediaSettings.ContainsPointer(Input.mousePosition)))
             return;
         heldPearl = FindPearlAt(pointer);
         if (heldPearl == null)
             return;
         ownsPress = true;
+        pressScreen = Input.mousePosition;
+        movedPearl = false;
+        grabOrigin = heldPearl.Position;
         grabOffset = (Vector2)heldPearl.transform.position - pointer;
         heldPearl.PickUp();
     }
@@ -264,7 +293,7 @@ public sealed class SSRoomPearls : MonoBehaviour
             }
             foreach (IteratorPearl pearl in loosePearls)
                 if (pearl != null)
-                    pearl.Step(null, min, max);
+                    pearl.Step(Study?.HomeFor(pearl), min, max);
         }
         lastOrbitCenter = newOrbitCenter;
         float fraction = accumulator / Tick;

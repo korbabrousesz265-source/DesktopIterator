@@ -38,6 +38,11 @@ public class PreviewCapture : MonoBehaviour
     private float previewDragStart;
     private float previewDragEnd;
     private bool previewDragActive;
+    private Vector2? previewManualTarget;
+    private float previewManualStart;
+    private float previewManualMove;
+    private float previewManualEnd;
+    private bool previewManualActive;
     private Vector2? previewCursorOffset;
     private float? previewBandSpacing;
     private Vector2? previewCursorScreenPosition;
@@ -123,6 +128,21 @@ public class PreviewCapture : MonoBehaviour
                     previewDragPosition = ParseVector(parts[2] + "," + parts[3]);
                 }
             }
+            else if (arguments[i] == "-previewManualTarget")
+            {
+                string[] parts = arguments[i + 1].Split(',');
+                if (parts.Length == 5 &&
+                    float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float start) &&
+                    float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float move) &&
+                    float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float end) &&
+                    start <= move && move < end)
+                {
+                    previewManualStart = Mathf.Max(0f, start);
+                    previewManualMove = move;
+                    previewManualEnd = end;
+                    previewManualTarget = ParseVector(parts[3] + "," + parts[4]);
+                }
+            }
             else if (arguments[i] == "-previewSequence" &&
                      int.TryParse(arguments[i + 1], out int fps) && fps > 0)
                 sequenceInterval = 1f / Mathf.Clamp(fps, 1, 30);
@@ -203,6 +223,22 @@ public class PreviewCapture : MonoBehaviour
             return;
 
         SetPreviewCursorPosition();
+
+        bool manualNow = previewManualTarget.HasValue &&
+                         elapsed >= previewManualStart && elapsed < previewManualEnd;
+        if (manualNow)
+        {
+            if (!previewManualActive)
+                brain?.BeginManualDrag();
+            previewManualActive = true;
+            if (elapsed >= previewManualMove)
+                brain?.SetManualDestination(previewManualTarget.Value);
+        }
+        else if (previewManualActive)
+        {
+            previewManualActive = false;
+            brain?.EndManualDrag();
+        }
 
         bool draggingNow = previewDragPosition.HasValue &&
                            elapsed >= previewDragStart && elapsed < previewDragEnd;
