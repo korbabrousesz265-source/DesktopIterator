@@ -10,14 +10,15 @@ public sealed partial class StudyPearlLearning
     private const int LibraryPageSize = 7;
     private readonly Queue<string> session = new Queue<string>();
     private List<StudyCard> drafts;
+    private Action returnToImport;
     private int draftIndex;
     private int libraryPage;
     private int sessionReviewed;
     private bool answerVisible;
     private string status;
 
-    private void Begin(string title, string context = null, bool dockActions = false) =>
-        View.BeginPage(title, Close, store.Error ?? status, context, dockActions);
+    private void Begin(string title, string context = null, float? reviewProgress = null) =>
+        View.BeginPage(title, Close, store.Error ?? status, context, reviewProgress);
 
     private void Navigate(Action active)
     {
@@ -35,30 +36,31 @@ public sealed partial class StudyPearlLearning
 
     private void ShowToday()
     {
-        Begin("今日复习");
-        Navigate(ShowToday);
         var queue = new StudyQueue(store.Data, DateTimeOffset.UtcNow, preferredCard);
-        View.TodaySummary(queue.Due, queue.Overdue, queue.New, queue.Cards.Count, queue.Reviewed);
-        View.Actions(("开始复习", queue.Cards.Count > 0 ? (Action)StartReview : null, true));
-        if (store.Data.cards.Count == 0)
+        bool empty = store.Data.cards.Count == 0;
+        string message = $"今天已复习 {queue.Reviewed} 张";
+        if (empty)
+            message = "导入 Markdown 或手动写下第一张卡片";
+        else if (queue.Cards.Count == 0)
         {
-            View.Note("导入 Markdown，或手动写一张问答卡。");
-            View.Actions(("导入 Markdown", () => NavigateTo(ShowImport), false),
-                ("手动制卡", () => EditCard(new StudyCard { source = "手动创建" }, false), false));
-            return;
+            long now = DateTimeOffset.UtcNow.UtcDateTime.Ticks;
+            long next = store.Data.cards.Where(card => !card.paused && card.due > now)
+                .Select(card => card.due).DefaultIfEmpty().Min();
+            message = queue.Due > 0 || queue.New > 0 ? "今天的额度已用完，余下卡片保留在珍珠库"
+                : next > 0 ? $"下次复习 · {LocalTime(next)}" : "目前没有到期卡片";
         }
-        if (queue.Cards.Count != 0)
-            return;
 
-        View.Note(queue.Due > 0 || queue.New > 0
-            ? "今天的额度已用完。余下的卡片会保留在珍珠库。"
-            : "目前没有到期卡片。");
-        long now = DateTimeOffset.UtcNow.UtcDateTime.Ticks;
-        long next = store.Data.cards.Where(card => !card.paused && card.due > now)
-            .Select(card => card.due).DefaultIfEmpty().Min();
-        if (next > 0)
-            View.Note($"下一次复习 · {LocalTime(next)}");
+        Action library = () => NavigateTo(ShowLibrary);
+        Action import = () => NavigateTo(ShowImport);
+        bool review = queue.Cards.Count > 0;
+        View.Today(queue, message, store.Error ?? status, Close,
+            review ? ("开始复习", (Action)StartReview) : empty ? ("导入资料", import) : ("珍珠库", library),
+            review || empty ? ("珍珠库", library, false) : ("导入资料", import, false),
+            review ? ("导入资料", import, false) : ("手动制卡", (Action)CreateCard, false),
+            ("提醒设置", () => NavigateTo(ShowSettings), false));
     }
+
+    private void CreateCard() => EditCard(new StudyCard { source = "手动创建" }, false);
 
     private void StartReview()
     {
@@ -80,7 +82,8 @@ public sealed partial class StudyPearlLearning
             return;
         }
         StudyCard card = store.Data.cards.Find(item => item.id == session.Peek());
-        Begin("回忆珍珠", $"{sessionReviewed + 1} / {sessionReviewed + session.Count}", dockActions: true);
+        int total = sessionReviewed + session.Count;
+        Begin("回忆珍珠", $"{sessionReviewed + 1} / {total}", sessionReviewed / (float)total);
         View.Note(SourceName(card));
         View.Note(card.question, true);
         if (answerVisible)
@@ -119,52 +122,65 @@ public sealed partial class StudyPearlLearning
         ShowReview();
     }
 
-    private void ShowImport() => RenderFileImport("");
+    private void ShowImport() => RenderImport(false, "", "");
 
-    private void RenderFileImport(string path)
+    private void RenderImport(bool paste, string path, string text)
     {
         Begin("导入资料");
         Navigate(ShowImport);
-        ShowMarkdownFormats();
-        var file = View.Input("Markdown 文件路径（可从资源管理器复制）", path);
-        View.Actions(("预览文件", () => ReadMarkdown(file.text), true),
-            ("粘贴 Markdown", () => NavigateTo(() => RenderPasteImport("")), false));
-        View.Actions(("手动制卡", () => EditCard(new StudyCard { source = "手动创建" }, false), false));
+        void ShowSource(bool useText) => RenderImport(useText, path, text);
+        View.Actions(("读取文件", () => NavigateTo(() => ShowSource(false)), !paste),
+            ("粘贴文本", () => NavigateTo(() => ShowSource(true)), paste),
+            ("手动制卡", CreateCard, false));
+        var input = View.Input(paste ? "Markdown 原文" : "Markdown 文件路径（.md 或 .markdown）",
+            paste ? text : path, paste);
+        input.onValueChanged.AddListener(value =>
+        {
+            if (paste) text = value;
+            else path = value;
+        });
+        ShowLocalImport(() => PrepareDrafts(paste, input.text, () => ShowSource(paste)));
     }
 
-    private void RenderPasteImport(string markdown)
+    private void ShowLocalImport(Action preview)
     {
-        Begin("粘贴 Markdown");
-        Navigate(ShowImport);
-        ShowMarkdownFormats();
-        var paste = View.Input("Markdown 内容", markdown, true);
-        View.Actions(("预览粘贴内容", () => Preview(StudyMarkdown.Parse(paste.text, "粘贴的 Markdown"),
-            () => RenderPasteImport(paste.text)), true));
+        View.Note("本地制卡    问题::答案    双向用 :::    填空用 ==答案==");
+        View.Note("多行问答用单独一行 ? 分隔，双向用 ??。");
+        View.Actions(("预览卡片", preview, true));
     }
 
-    private void ShowMarkdownFormats()
+    private void PrepareDrafts(bool paste, string original, Action returnToSource)
     {
-        View.Note("问答用 问题::答案。使用 ::: 同时生成反向卡。");
-        View.Note("多行问答用单独一行 ? 分隔，?? 同时生成反向卡。填空用 ==答案==。");
-    }
-
-    private void ReadMarkdown(string path)
-    {
+        string markdown;
+        string source;
         try
         {
-            string file = path.Trim().Trim('"');
-            string extension = Path.GetExtension(file);
-            if (!string.Equals(extension, ".md", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(extension, ".markdown", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("请输入 .md 或 .markdown 文件的路径。");
-            Preview(StudyMarkdown.Read(file), () => RenderFileImport(path));
+            if (paste)
+            {
+                source = "粘贴的 Markdown";
+                markdown = original;
+            }
+            else
+            {
+                string file = original.Trim().Trim('"');
+                string extension = Path.GetExtension(file);
+                if (!string.Equals(extension, ".md", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(extension, ".markdown", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("请输入 .md 或 .markdown 文件的路径。");
+                source = Path.GetFullPath(file);
+                markdown = StudyMarkdown.ReadText(source);
+            }
         }
         catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
-                                      error is ArgumentException)
+                                      error is ArgumentException || error is NotSupportedException)
         {
-            status = $"无法导入文件 · {error.Message}";
-            RenderFileImport(path);
+            status = $"读取失败 · {error.Message}";
+            returnToSource();
+            return;
         }
+
+        // Keep source text intact until the selected draft producer runs.
+        Preview(StudyMarkdown.Parse(markdown, source), returnToSource);
     }
 
     private void Preview(List<StudyCard> cards, Action returnToSource)
@@ -176,6 +192,7 @@ public sealed partial class StudyPearlLearning
             return;
         }
         drafts = cards;
+        returnToImport = returnToSource;
         draftIndex = 0;
         status = null;
         ShowDraft();
@@ -185,7 +202,7 @@ public sealed partial class StudyPearlLearning
     {
         if (drafts.Count == 0)
         {
-            NavigateTo(ShowImport);
+            CancelDrafts();
             return;
         }
         StudyCard draft = drafts[draftIndex];
@@ -203,7 +220,14 @@ public sealed partial class StudyPearlLearning
                 draftIndex = Math.Max(0, Math.Min(draftIndex, drafts.Count - 1));
                 ShowDraft();
             }, false));
-        View.Actions(($"保存 {drafts.Count} 张", SaveDrafts, true), ("取消", () => NavigateTo(ShowImport), false));
+        View.Actions(($"保存 {drafts.Count} 张", SaveDrafts, true), ("取消", CancelDrafts, false));
+    }
+
+    private void CancelDrafts()
+    {
+        drafts = null;
+        NavigateTo(returnToImport);
+        returnToImport = null;
     }
 
     private void MoveDraft(int direction)
@@ -233,6 +257,7 @@ public sealed partial class StudyPearlLearning
         status = added.Count == drafts.Count ? $"已保存 {added.Count} 张珍珠。" :
             $"已保存 {added.Count} 张，跳过 {drafts.Count - added.Count} 张重复卡片。";
         drafts = null;
+        returnToImport = null;
         ShowToday();
     }
 
@@ -245,7 +270,7 @@ public sealed partial class StudyPearlLearning
         int total = store.Data.cards.Count;
         libraryPage = Math.Min(libraryPage, Math.Max(0, (total - 1) / LibraryPageSize));
         View.Note($"共 {total} 张珍珠");
-        View.Actions(("新建卡片", () => EditCard(new StudyCard { source = "手动创建" }, false), true));
+        View.Actions(("新建卡片", CreateCard, true));
         foreach (StudyCard card in store.Data.cards.Skip(libraryPage * LibraryPageSize).Take(LibraryPageSize))
         {
             string title = card.question ?? "";

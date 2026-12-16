@@ -13,12 +13,12 @@ internal static class StudyMarkdown
     private static readonly Regex ListMarker = new Regex(@"^\s*(?:[-*+]|\d+\.)\s+");
     private static readonly string BacktickFence = new string((char)96, 3);
 
-    internal static List<StudyCard> Read(string path)
+    internal static string ReadText(string path)
     {
         if (new FileInfo(path).Length > MaximumBytes)
             throw new IOException("Markdown 文件超过 2 MB。请拆分文件后重新导入。");
         using var reader = new StreamReader(path, new UTF8Encoding(false, true), true);
-        return Parse(reader.ReadToEnd(), Path.GetFullPath(path));
+        return reader.ReadToEnd();
     }
 
     internal static List<StudyCard> Parse(string markdown, string source)

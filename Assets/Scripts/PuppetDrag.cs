@@ -12,6 +12,9 @@ public class PuppetDrag : MonoBehaviour
     private SSOraclePetBrain puppetBrain;
     private SSRoomPearls roomPearls;
     private ShowMediaSettings mediaSettings;
+    private OracleDialogue dialogue;
+    private bool pressedPuppet;
+    private bool movedSincePress;
     private bool isDragging;
 
     public int DragRequestCount { get; private set; }
@@ -25,6 +28,7 @@ public class PuppetDrag : MonoBehaviour
         puppetBrain = GetComponent<SSOraclePetBrain>();
         roomPearls = GetComponent<SSRoomPearls>();
         mediaSettings = GetComponent<ShowMediaSettings>();
+        dialogue = GetComponent<OracleDialogue>();
     }
 
     // 当鼠标在 Box Collider 2D 上按下时触发
@@ -44,6 +48,8 @@ public class PuppetDrag : MonoBehaviour
         if (mediaSettings != null)
             mediaSettings.Close();
         isDragging = true;
+        pressedPuppet = mediaSettings != null && mediaSettings.ContainsPuppet(Input.mousePosition);
+        movedSincePress = false;
         if (puppetBrain != null)
             puppetBrain.BeginManualDrag();
         pressScreenPosition = lastTargetScreenPosition = Input.mousePosition;
@@ -57,6 +63,7 @@ public class PuppetDrag : MonoBehaviour
             return;
 
         lastTargetScreenPosition = screenPosition;
+        movedSincePress = true;
         Vector2 mouseWorld = GetCursorWorldPoint();
         DragRequestCount++;
         LastRequestedPosition = new Vector3(mouseWorld.x, mouseWorld.y, transform.position.z);
@@ -106,10 +113,10 @@ public class PuppetDrag : MonoBehaviour
 
     private void OnDisable()
     {
-        EndDrag();
+        EndDrag(false);
     }
 
-    private void EndDrag()
+    private void EndDrag(bool released = true)
     {
         if (!isDragging)
             return;
@@ -117,5 +124,7 @@ public class PuppetDrag : MonoBehaviour
         isDragging = false;
         if (puppetBrain != null)
             puppetBrain.EndManualDrag();
+        if (released && dialogue != null && (movedSincePress || pressedPuppet))
+            dialogue.OnGesture(movedSincePress);
     }
 }

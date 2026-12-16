@@ -7,6 +7,8 @@ using UnityEngine;
 public sealed partial class StudyPearlLearning : MonoBehaviour
 {
     private const float HandoffSeconds = 0.27f;
+    private const float OpenSeconds = 0.55f;
+    private const float CloseSeconds = 0.20f;
     private const int VisiblePearls = 5;
     private static readonly Color PearlColor = new Color32(119, 243, 211, 255);
 
@@ -141,7 +143,7 @@ public sealed partial class StudyPearlLearning : MonoBehaviour
         float dt = Time.unscaledDeltaTime;
         handoff = Mathf.MoveTowards(handoff, closing && projection <= 0f ? 0f : 1f, dt / HandoffSeconds);
         if (closing || handoff >= 1f)
-            projection = Mathf.MoveTowards(projection, closing ? 0f : 1f, dt / (closing ? 0.20f : 0.33f));
+            projection = Mathf.MoveTowards(projection, closing ? 0f : 1f, dt / (closing ? CloseSeconds : OpenSeconds));
 
         Vector2 hand = animator.HandRight.position;
         float arrival = Mathf.SmoothStep(0, 1, handoff);
@@ -171,6 +173,9 @@ public sealed partial class StudyPearlLearning : MonoBehaviour
         held.PickUp();
         held.Release();
         held = null;
+        drafts = null;
+        returnToImport = null;
+        status = null;
         closing = false;
         view?.Animate(Vector2.zero, Vector2.zero, 0f, false);
         brain.SetShowMedia(false);

@@ -5,39 +5,33 @@ using UnityEngine.UI;
 
 internal sealed partial class StudyProjection
 {
-    private static readonly Color Field = new Color32(5, 24, 25, 213);
-    private static readonly Color Control = new Color32(7, 34, 33, 210);
-    private static readonly Color Accent = new Color32(81, 247, 180, 255);
-    private static readonly Color Paper = new Color32(231, 255, 245, 255);
-    private static readonly Color Muted = new Color32(174, 223, 207, 255);
-    private static readonly Color Dim = new Color32(63, 163, 138, 179);
-    private static readonly Color Amber = new Color32(255, 205, 133, 255);
-    private static readonly Vector2 Size = new Vector2(756f, 440f);
-    private const float BodyWidth = 688f;
+    private static readonly Color Field = new Color32(33, 24, 20, 187);
+    private static readonly Color Accent = new Color32(255, 215, 139, 255);
+    private static readonly Color Paper = new Color32(255, 247, 221, 255);
+    private static readonly Color Muted = new Color32(242, 221, 185, 255);
+    private static readonly Color Dim = new Color32(235, 183, 110, 92);
+    private static readonly Color Amber = new Color32(255, 174, 117, 255);
+    private static readonly Vector2 Size = new Vector2(712, 520);
 
     private readonly GameObject root;
     private readonly RectTransform screen;
     private readonly RectTransform frame;
-    private readonly CanvasGroup chrome;
     private readonly RectTransform projectionContent;
-    private readonly RectMask2D reveal;
     private readonly CanvasGroup contentFade;
     private readonly RectTransform reminder;
-    private readonly Image reminderLink;
-    private readonly RectTransform reminderNode;
     private readonly RectTransform target;
     private readonly CanvasGroup light;
     private readonly RectTransform emitter;
-    private readonly Image[] rays = new Image[2];
-    private readonly Image[] sockets = new Image[2];
-    private readonly Image scan;
     private readonly Font font;
     private GameObject ownedEventSystem;
     private RectTransform page;
     private RectTransform closeButton;
+    private RectTransform todayAction;
     private RectTransform viewport;
     private RectTransform footer;
     private VerticalLayoutGroup body;
+    private float bodyWidth;
+    private bool reviewing;
     private CanvasGroup revealedAnswer;
     private float answerRevealTime;
     private Vector2Int settledViewport;
@@ -55,45 +49,35 @@ internal sealed partial class StudyProjection
         screen = root.GetComponent<RectTransform>();
         font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI" }, 20);
 
-        RectTransform lightRoot = Rect(screen, "Pearl light");
-        light = lightRoot.gameObject.AddComponent<CanvasGroup>();
-        for (int i = 0; i < rays.Length; i++)
-        {
-            rays[i] = Fill(lightRoot, "Beam", i == 0 ? Muted : Dim, false);
-            sockets[i] = Box(lightRoot, "Beam junction", Vector2.zero, new Vector2(5, 3), Accent);
-        }
-        emitter = Rect(lightRoot, "Emitter");
-        Box(emitter, "Core", Vector2.zero, new Vector2(5, 5), Paper);
-        DrawArc(emitter, Vector2.zero, 9, -30, 60, 5, 1f, Accent);
-        DrawArc(emitter, Vector2.zero, 9, 150, 240, 5, 1f, Dim);
+        var shader = Resources.Load<Shader>("StudyPearlLight");
+        fieldMaterial = new Material(shader);
+        reminderMaterial = new Material(shader);
+        glow = SoftSpot();
+        PaintInscription(0);
+        emitter = Rect(screen, "Pearl emitter");
+        emitter.gameObject.AddComponent<Canvas>();
+        light = emitter.gameObject.AddComponent<CanvasGroup>();
+        rays = Rect(emitter, "Projected beams").gameObject.AddComponent<StudyLightFan>();
+        rays.texture = glow;
+        rays.raycastTarget = false;
+        Spot(emitter, Accent, Vector2.zero, new Vector2(50, 50));
+        Spot(emitter, Paper, Vector2.zero, new Vector2(14, 14));
 
         frame = Rect(screen, "Hologram");
         frame.sizeDelta = Size;
-        var rim = Rect(frame, "Projection outline");
-        chrome = rim.gameObject.AddComponent<CanvasGroup>();
-        DrawFrame(rim);
-
-        projectionContent = Rect(frame, "Page reveal");
+        field = LightField(frame, fieldMaterial, ink);
+        projectionContent = Rect(frame, "Reading layer");
         projectionContent.StretchToParent();
-        reveal = projectionContent.gameObject.AddComponent<RectMask2D>();
         contentFade = projectionContent.gameObject.AddComponent<CanvasGroup>();
-        scan = Box(frame, "Scan highlight", Vector2.zero, new Vector2(BodyWidth, 1.4f), Accent);
 
-        reminderLink = Fill(screen, "Reminder link", Dim, false);
         reminder = Rect(screen, "Daily reminder");
-        reminder.sizeDelta = new Vector2(380, 88);
-        Box(reminder, "Local backing", Vector2.zero, new Vector2(365, 84), Field);
-        Trace(reminder, Paper, 1.4f, new Vector2(-190, 20), new Vector2(-190, 35),
-            new Vector2(-181, 44), new Vector2(-74, 44));
-        Trace(reminder, Dim, 1.2f, new Vector2(56, -44), new Vector2(174, -44),
-            new Vector2(190, -28), new Vector2(190, 20));
-        reminderNode = Box(reminder, "Link node", new Vector2(0, -44), new Vector2(5, 5), Accent).rectTransform;
-
+        reminder.sizeDelta = new Vector2(380, 90);
+        reminderMaterial.SetVector("_Geometry", new Vector4(586, 186, 46, 17));
+        LightField(reminder, reminderMaterial, ink).sizeDelta = new Vector2(586, 186);
         target = Rect(screen, "Pearl receiving area");
-        Place(Label(target, "交给人偶", 15, Paper, TextAnchor.MiddleCenter, false).rectTransform,
-            Vector2.zero, new Vector2(100, 24));
-        Trace(target, Accent, 1.2f, new Vector2(-50, 8), new Vector2(-50, -10), new Vector2(-34, -10));
-        Trace(target, Accent, 1.2f, new Vector2(50, 8), new Vector2(50, -10), new Vector2(34, -10));
+        Spot(target, Field, Vector2.zero, new Vector2(182, 52));
+        Caption(target, "交给人偶", 15, Paper, 0, 0, 100);
+        Box(target, "Receiving line", new Vector2(0, -14), new Vector2(52, 1.4f), Accent);
 
         Animate(Vector2.zero, Vector2.zero, 0f, false);
         HideReminder();
@@ -101,10 +85,8 @@ internal sealed partial class StudyProjection
     }
 
     internal bool Contains(Vector2 point) =>
-        (ready && (Hit(viewport, point) || Hit(closeButton, point) || Hit(footer, point))) ||
-        ContainsReminder(point);
-
-    internal bool ContainsReminder(Vector2 point) => Hit(reminder, point);
+        (ready && (Hit(viewport, point) || Hit(closeButton, point) || Hit(footer, point) || Hit(todayAction, point))) ||
+        Hit(reminder, point);
 
     private static bool Hit(RectTransform area, Vector2 point) =>
         area != null && area.gameObject.activeInHierarchy && RectTransformUtility.RectangleContainsScreenPoint(area, point);
@@ -119,7 +101,7 @@ internal sealed partial class StudyProjection
     {
         bool visible = progress > 0f;
         SetVisible(frame.gameObject, visible);
-        SetVisible(light.gameObject, visible);
+        SetVisible(emitter.gameObject, visible);
         ready = opening && progress >= 1f;
         contentFade.blocksRaycasts = ready;
         contentFade.interactable = ready;
@@ -130,64 +112,41 @@ internal sealed partial class StudyProjection
         }
 
         float scale = Mathf.Min(Mathf.Clamp(Screen.height / 950f, 0.78f, 1.25f),
-            (Screen.width - 24f) / Size.x, (Screen.height - 24f) / Size.y);
-        Vector2 restingHalf = Size * scale * 0.5f;
+            Mathf.Min((Screen.width - 24f) / Size.x, (Screen.height - 24f) / Size.y));
         var currentViewport = new Vector2Int(Screen.width, Screen.height);
         if (!centered || currentViewport != settledViewport)
         {
-            settledCenter = ProjectionCenter(pearl, puppet, restingHalf, scale);
+            settledCenter = ProjectionCenter(pearl, puppet, scale);
             settledViewport = currentViewport;
-            centered = ready;
-        }
-        float frameProgress = EasePhase(progress, 0.14f, 0.76f);
-        Vector2 position = Vector2.Lerp(pearl, settledCenter, EasePhase(progress, 0.05f, 0.76f));
-        var stretch = new Vector2(Mathf.Lerp(0.34f, 1f, frameProgress), Mathf.Lerp(0.04f, 1f, frameProgress));
-        frame.anchoredPosition = ScreenLocal(position);
-        frame.localScale = new Vector3(stretch.x * scale, stretch.y * scale, 1f);
-        chrome.alpha = EasePhase(progress, 0.17f, 0.66f);
-
-        float written = EasePhase(progress, 0.39f, 0.97f);
-        reveal.padding = new Vector4(0, (1f - written) * Size.y, 0, 0);
-        contentFade.alpha = EasePhase(progress, 0.39f, 0.64f);
-        bool scanning = written > 0f && written < 1f;
-        SetVisible(scan.gameObject, scanning);
-        if (scanning)
-        {
-            scan.rectTransform.anchoredPosition = new Vector2(0, Mathf.Lerp(Size.y / 2, -Size.y / 2, written));
-            scan.color = new Color(Accent.r, Accent.g, Accent.b, Mathf.Lerp(0.55f, 0.12f, written));
+            centered = true;
         }
 
+        // Projection remains stationary while the hand and the point of emission move.
+        frame.anchoredPosition = ScreenLocal(settledCenter);
+        frame.localScale = Vector3.one * scale;
         emitter.anchoredPosition = ScreenLocal(pearl);
-        light.alpha = EasePhase(progress, 0f, 0.19f);
-        float raySide = Mathf.Sign(pearl.y - position.y);
-        Vector2 edge = Vector2.Scale(restingHalf, stretch);
-        float junction = Mathf.Clamp(pearl.x - position.x, -edge.x + 56f * scale, edge.x - 56f * scale);
-        float beam = EasePhase(progress, 0.04f, 0.42f);
-        for (int i = 0; i < rays.Length; i++)
-        {
-            var endpoint = position + new Vector2(Mathf.Clamp(junction + (i == 0 ? -44f : 44f) * scale,
-                -edge.x, edge.x), raySide * edge.y);
-            SetLine(rays[i], ScreenLocal(pearl), ScreenLocal(Vector2.Lerp(pearl, endpoint, beam)), i == 0 ? 1.3f : 1f);
-            sockets[i].rectTransform.anchoredPosition = ScreenLocal(endpoint);
-            sockets[i].color = new Color(Accent.r, Accent.g, Accent.b, EasePhase(progress, 0.29f, 0.65f));
-        }
-
+        light.alpha = EasePhase(progress, 0, 0.21f);
+        float beam = EasePhase(progress, 0.14f, 0.47f);
+        rays.Project(settledCenter - pearl, field.sizeDelta * scale, beam, ink);
+        float lit = EasePhase(progress, 0.25f, 0.56f);
+        float calibration = opening ? Mathf.InverseLerp(0.22f, 0.85f, progress) : 1;
+        float settled = opening ? EasePhase(progress, 0.53f, 0.86f) : 1;
+        fieldMaterial.SetVector("_Phase", new Vector4(lit, calibration, settled, todayAction == null ? 1 : 0));
+        contentFade.alpha = EasePhase(progress, 0.58f, 1);
         if (revealedAnswer != null)
-            revealedAnswer.alpha = EasePhase(Time.unscaledTime - answerRevealTime, 0f, 0.19f);
+            revealedAnswer.alpha = EasePhase(Time.unscaledTime - answerRevealTime, 0, 0.12f);
     }
 
-    private static Vector2 ProjectionCenter(Vector2 pearl, Vector2 puppet, Vector2 half, float scale)
+    private static Vector2 ProjectionCenter(Vector2 pearl, Vector2 puppet, float scale)
     {
-        const float margin = 12f;
-        float above = Mathf.Min(puppet.y + 8f * scale, pearl.y + 52f * scale);
-        float below = Mathf.Min(puppet.y - 18f * scale, pearl.y - 36f * scale);
-        bool fitsAbove = above + half.y * 2 <= Screen.height - margin;
-        bool fitsBelow = below - half.y * 2 >= margin;
-        bool placeAbove = fitsAbove || (!fitsBelow && pearl.y <= Screen.height * 0.5f);
-        float y = placeAbove ? above + half.y : below - half.y;
-        float inward = Mathf.Clamp((Screen.width * 0.5f - puppet.x) * 0.48f, -160f * scale, 160f * scale);
-        return new Vector2(Mathf.Clamp(puppet.x + inward, half.x + margin, Screen.width - half.x - margin),
-            Mathf.Clamp(y, half.y + margin, Screen.height - half.y - margin));
+        Vector2 padding = Size * (scale * 0.5f) + Vector2.one * 12;
+        float side = puppet.x < Screen.width * 0.5f ? 1 : -1;
+        float x = Mathf.Clamp(pearl.x + side * 374 * scale, padding.x, Screen.width - padding.x);
+        float top = Screen.height - padding.y;
+        float y = pearl.y + 240 * scale;
+        if (y > top && pearl.y - padding.y > top - pearl.y)
+            y = pearl.y - 240 * scale;
+        return new Vector2(x, Mathf.Clamp(y, padding.y, top));
     }
 
     private static void SetVisible(GameObject item, bool visible)
@@ -210,7 +169,6 @@ internal sealed partial class StudyProjection
     {
         EnsureInput();
         reminder.gameObject.SetActive(true);
-        reminderLink.gameObject.SetActive(true);
         Transform old = reminder.Find("Reminder content");
         if (old != null)
         {
@@ -218,11 +176,10 @@ internal sealed partial class StudyProjection
             UnityEngine.Object.Destroy(old.gameObject);
         }
         var content = Rect(reminder, "Reminder content");
-        Place(Label(content, message, 17, Paper, TextAnchor.MiddleCenter, false).rectTransform,
-            new Vector2(0, 18), new Vector2(344, 30));
-        Place(Button(content, "开始复习", open, true), new Vector2(-118, -20), new Vector2(110, 30));
-        Place(Button(content, "稍后", snooze, false), new Vector2(0, -20), new Vector2(108, 30));
-        Place(Button(content, "今天不再提醒", mute, false), new Vector2(118, -20), new Vector2(110, 30));
+        Caption(content, message, 17, Paper, 0, 14, 344);
+        Place(Button(content, "开始复习", open, true), new Vector2(-118, -20), new Vector2(110, 32));
+        Place(Button(content, "稍后", snooze, false), new Vector2(0, -20), new Vector2(108, 32));
+        Place(Button(content, "今天不再提醒", mute, false), new Vector2(118, -20), new Vector2(110, 32));
         PositionReminder(origin);
     }
 
@@ -231,23 +188,15 @@ internal sealed partial class StudyProjection
         float scale = Mathf.Min(1f, (Screen.width - 16f) / reminder.sizeDelta.x);
         reminder.localScale = Vector3.one * scale;
         float halfWidth = reminder.sizeDelta.x * scale * 0.5f + 8;
-        float y = origin.y + 95f <= Screen.height - 48 ? origin.y + 95f : origin.y - 95f;
+        float y = origin.y + 110f <= Screen.height - 68 ? origin.y + 110f : origin.y - 110f;
         var center = new Vector2(Mathf.Clamp(origin.x, halfWidth, Screen.width - halfWidth),
-            Mathf.Clamp(y, 48f, Mathf.Max(48f, Screen.height - 48f)));
+            Mathf.Clamp(y, 68f, Mathf.Max(68f, Screen.height - 68f)));
         reminder.anchoredPosition = ScreenLocal(center);
-        float side = Mathf.Sign(origin.y - center.y);
-        var node = center + new Vector2(0, side * reminder.sizeDelta.y * scale * 0.5f);
-        reminderNode.anchoredPosition = new Vector2(0, side * reminder.sizeDelta.y * 0.5f);
-        SetLine(reminderLink, ScreenLocal(Vector2.MoveTowards(origin, node, 13f)), ScreenLocal(node), 1f);
     }
 
-    internal void HideReminder()
-    {
-        reminder.gameObject.SetActive(false);
-        reminderLink.gameObject.SetActive(false);
-    }
+    internal void HideReminder() => reminder.gameObject.SetActive(false);
 
-    internal void BeginPage(string title, Action close, string status, string context = null, bool dockActions = false)
+    private void ResetPage(Action close, string status, float closeX)
     {
         EnsureInput();
         if (page != null)
@@ -259,33 +208,31 @@ internal sealed partial class StudyProjection
             UnityEngine.Object.Destroy(page.gameObject);
         }
         revealedAnswer = null;
-        footer = null;
+        viewport = footer = todayAction = null;
+        body = null;
         page = Rect(projectionContent, "Page");
-        Image titleBacking = Box(page, "Heading backing", Vector2.zero, new Vector2(1, 34), Field);
-        Text heading = Label(page, title, 24, Paper, TextAnchor.MiddleLeft, false);
-        float titleWidth = Mathf.Clamp(heading.preferredWidth + 20f, 106f, 340f);
-        Place(titleBacking.rectTransform, new Vector2(-344 + titleWidth * 0.5f, 183), new Vector2(titleWidth, 34));
-        Place(heading.rectTransform, titleBacking.rectTransform.anchoredPosition, new Vector2(titleWidth - 20f, 39));
         closeButton = Button(page, "收起  Esc", close, false);
-        Place(closeButton, new Vector2(298, 183), new Vector2(92, 32));
-        if (!string.IsNullOrEmpty(context))
+        Place(closeButton, new Vector2(closeX, 194), new Vector2(92, 32));
+        if (!string.IsNullOrEmpty(status))
         {
-            Box(page, "Progress backing", new Vector2(194, 183), new Vector2(84, 27), Field);
-            Place(Label(page, context, 15, Muted, TextAnchor.MiddleCenter, false).rectTransform,
-                new Vector2(194, 183), new Vector2(84, 27));
+            var label = Label(page, status, 14, Amber, TextAnchor.MiddleCenter, true);
+            Place(label.rectTransform, new Vector2(0, -232), new Vector2(482, 46));
         }
-        bool hasStatus = !string.IsNullOrEmpty(status);
-        if (hasStatus)
-        {
-            Box(page, "Status backing", new Vector2(0, -200), new Vector2(BodyWidth, 29), Field);
-            Place(Label(page, status, 14, Amber, TextAnchor.MiddleLeft, true).rectTransform,
-                new Vector2(0, -200), new Vector2(BodyWidth - 20, 29));
-        }
+    }
 
-        const float top = 149f;
-        float bottom = dockActions ? -143f : hasStatus ? -178f : -196f;
+    internal void BeginPage(string title, Action close, string status, string context, float? reviewProgress)
+    {
+        reviewing = reviewProgress.HasValue;
+        bodyWidth = reviewing ? 414 : 600;
+        ResetPage(close, status, reviewing ? 180 : 260);
+        SetField(new Vector2(reviewing ? 712 : 960, 680), 230, 24, reviewProgress ?? 0);
+        Caption(page, title, 22, Paper, 0, 189, 220);
+        if (!string.IsNullOrEmpty(context))
+            Caption(page, context, 16, Accent, -bodyWidth / 2 + 55, 190, 116);
+        const float top = 151;
+        float bottom = reviewing ? -132 : -199;
         viewport = Rect(page, "Scrollable page");
-        Place(viewport, new Vector2(0, (top + bottom) * 0.5f), new Vector2(BodyWidth, top - bottom));
+        Place(viewport, new Vector2(0, (top + bottom) * 0.5f), new Vector2(bodyWidth, top - bottom));
         var scroll = viewport.gameObject.AddComponent<ScrollRect>();
         scroll.horizontal = false;
         scroll.scrollSensitivity = 36f;
@@ -299,7 +246,7 @@ internal sealed partial class StudyProjection
         content.sizeDelta = Vector2.zero;
         body = content.gameObject.AddComponent<VerticalLayoutGroup>();
         body.padding = new RectOffset(0, 0, 2, 5);
-        body.spacing = 8;
+        body.spacing = reviewing ? 8 : 5;
         body.childForceExpandHeight = false;
         body.childControlHeight = true;
         body.childControlWidth = true;
@@ -311,15 +258,11 @@ internal sealed partial class StudyProjection
     internal void Note(string text, bool emphasis = false, bool animate = false)
     {
         RectTransform row = Rect((RectTransform)body.transform, "Text row");
-        RectTransform backing = Fill(row, "Reading backing", Field, false).rectTransform;
-        Text label = Label(row, text, emphasis ? 22 : 16, emphasis ? Paper : Muted, TextAnchor.UpperLeft, true);
+        Text label = Label(row, text, emphasis ? 21 : 16, emphasis ? Paper : Muted,
+            reviewing && !emphasis ? TextAnchor.UpperCenter : TextAnchor.UpperLeft, true);
         Inset(label.rectTransform, 10f, 6f);
-        backing.anchorMin = Vector2.zero;
-        backing.anchorMax = new Vector2(0f, 1f);
-        backing.pivot = new Vector2(0f, 0.5f);
-        backing.sizeDelta = new Vector2(Mathf.Min(label.preferredWidth + 20f, BodyWidth), 0f);
         float height = label.cachedTextGeneratorForLayout.GetPreferredHeight(text,
-            label.GetGenerationSettings(new Vector2(BodyWidth - 20f, 0f)));
+            label.GetGenerationSettings(new Vector2(bodyWidth - 20f, 0f)));
         row.gameObject.AddComponent<LayoutElement>().preferredHeight =
             Mathf.Max(emphasis ? 42 : 24, Mathf.Ceil(height / label.pixelsPerUnit) + 14f);
         if (emphasis)
@@ -343,11 +286,11 @@ internal sealed partial class StudyProjection
     internal void BottomActions(params (string label, Action action, bool primary)[] buttons)
     {
         footer = Rect(page, "Review controls");
-        Place(footer, new Vector2(0, -167), new Vector2(BodyWidth, 36));
+        Place(footer, new Vector2(0, -176), new Vector2(466, 42));
         BuildActions(footer, buttons);
     }
 
-    private void BuildActions(RectTransform row, (string label, Action action, bool primary)[] buttons)
+    private void BuildActions(RectTransform row, params (string label, Action action, bool primary)[] buttons)
     {
         var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
         layout.spacing = 10;
@@ -364,8 +307,8 @@ internal sealed partial class StudyProjection
         Note(label);
         Image backing = Fill((RectTransform)body.transform, "Input", Field, true);
         RectTransform field = backing.rectTransform;
-        field.gameObject.AddComponent<LayoutElement>().preferredHeight = multiline ? 78 : 32;
-        var mark = CommandMark(field, Dim);
+        field.gameObject.AddComponent<LayoutElement>().preferredHeight = multiline ? 66 : 32;
+        var mark = Underline(field, Accent);
         var input = field.gameObject.AddComponent<InputField>();
         input.targetGraphic = mark;
         Text value = Label(field, "", 17, Paper, multiline ? TextAnchor.UpperLeft : TextAnchor.MiddleLeft, multiline);
@@ -379,16 +322,29 @@ internal sealed partial class StudyProjection
     private RectTransform Button(RectTransform parent, string text, Action clicked, bool primary)
     {
         Image image = Fill(parent, "Command", Color.clear, true);
-        var marks = CommandMark(image.rectTransform, primary ? Accent : Muted);
-        Image backing = Box(image.rectTransform, "Command backing", Vector2.zero, Vector2.zero, primary ? Control : Field);
-        SetButton(image, marks, clicked);
-        Text label = Label(image.rectTransform, text, 15, clicked == null ? Muted : primary ? Accent : Paper,
+        var mark = Underline(image.rectTransform, primary ? Accent : Muted);
+        SetButton(image, mark, clicked);
+        Text label = Label(image.rectTransform, text, primary ? 17 : 15,
+            clicked == null ? new Color32(178, 161, 139, 200) : primary ? Accent : Paper,
             TextAnchor.MiddleCenter, false);
         label.rectTransform.StretchToParent();
-        backing.rectTransform.anchorMin = new Vector2(0.5f, 0f);
-        backing.rectTransform.anchorMax = new Vector2(0.5f, 1f);
-        backing.rectTransform.sizeDelta = new Vector2(label.preferredWidth + 24f, -7f);
+        mark.rectTransform.anchorMin = mark.rectTransform.anchorMax = new Vector2(0.5f, 0);
+        mark.rectTransform.sizeDelta = new Vector2(primary ? label.preferredWidth + 20 : 22, primary ? 2 : 1);
+        if (primary)
+        {
+            var shine = Spot(image.rectTransform, new Color(1, 0.65f, 0.27f, 0.30f),
+                new Vector2(0, -6), new Vector2(label.preferredWidth + 72, 39));
+            shine.SetAsFirstSibling();
+        }
         return image.rectTransform;
+    }
+
+    private static Image Underline(RectTransform parent, Color color)
+    {
+        Image line = Box(parent, "Focus line", new Vector2(0, 2), new Vector2(0, 1.5f), color);
+        line.rectTransform.anchorMin = Vector2.zero;
+        line.rectTransform.anchorMax = Vector2.right;
+        return line;
     }
 
     private static void SetButton(Image image, Graphic highlight, Action clicked)
@@ -396,10 +352,10 @@ internal sealed partial class StudyProjection
         var button = image.gameObject.AddComponent<Button>();
         button.targetGraphic = highlight;
         ColorBlock colors = button.colors;
-        colors.normalColor = new Color(0.69f, 0.8f, 0.77f);
+        colors.normalColor = new Color(0.75f, 0.65f, 0.54f);
         colors.highlightedColor = Color.white;
-        colors.pressedColor = new Color(0.52f, 0.85f, 0.71f);
-        colors.disabledColor = new Color(0.28f, 0.40f, 0.36f, 0.84f);
+        colors.pressedColor = new Color(1f, 0.69f, 0.38f);
+        colors.disabledColor = new Color(0.35f, 0.31f, 0.23f, 0.64f);
         colors.fadeDuration = 0.08f;
         button.colors = colors;
         button.interactable = clicked != null;
@@ -420,7 +376,7 @@ internal sealed partial class StudyProjection
         label.color = color;
         label.text = text;
         var outline = label.gameObject.AddComponent<Outline>();
-        outline.effectColor = new Color32(2, 18, 18, 222);
+        outline.effectColor = new Color32(20, 11, 7, 245);
         outline.effectDistance = new Vector2(1f, -1f);
         return label;
     }
@@ -467,6 +423,10 @@ internal sealed partial class StudyProjection
     {
         UnityEngine.Object.Destroy(root);
         UnityEngine.Object.Destroy(font);
+        UnityEngine.Object.Destroy(ink);
+        UnityEngine.Object.Destroy(glow);
+        UnityEngine.Object.Destroy(fieldMaterial);
+        UnityEngine.Object.Destroy(reminderMaterial);
         UnityEngine.Object.Destroy(ownedEventSystem);
     }
 }
