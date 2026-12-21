@@ -19,3 +19,11 @@
 ## 后续 DeepSeek 接入设计
 
 固定事件由本地选择整组台词，每次消耗 0 个模型 token。将来只对自由提问、引用上文或本地剧情未覆盖的意图发请求。把稳定的人格、输出限制放在固定前缀，称呼和事件参数在本地替换。每次只带当前问题、相关状态和最近一两轮，较早事件保留结构化事实，例如已见面、最近一颗珠、末次触发和未答问题。固定台词以事件 ID 在本地记账，追问原话时再展开相关一句。输入按预算截断，输出限一两句，使用同一对白框。相同请求在飞行期间合并，按会话和事件版本丢弃过期响应。超时走本地短句。结合实际 usage 统计缓存命中与费用。此阶段全部离线。
+
+## 实现与实机验收
+
+- [OracleDialogue](../Assets/Scripts/OracleDialogue.cs) 由 [MainScene](../Assets/Scenes/MainScene.unity) 挂载。启动 1.25 秒后问候，两句初见播完写入 `Dialogue.Introduced`。再次启动进入复访。默认称呼由场景的 `address` 注入每句的 `{address}`。当前设置页尚无改名入口。
+- [PuppetDrag](../Assets/Scripts/PuppetDrag.cs) 按下时确认命中人偶，松开时根据拖动记录区分轻点与移位。轻点间隔下限 0.4 秒，4 秒内继续点按会依次触发回应、提醒和反问，继续连点时安静下来。拖动和普通珍珠各自冷却 6 秒，环境反应距离上次发言至少 15 秒。
+- [DialogueHud](../Assets/Scripts/DialogueHud.cs) 按整句话的实测宽高布局，使用屏幕空间 Canvas 和九切片边框，字形来自 Windows 中文字体。单行测试中逐字帧和完整帧的上边直线段同为 541 像素，双行框向上扩展。鼠标可穿透对白。设置、递交珍珠进入学习投影和 Esc 都能清空对白。[逐字](../Builds/Dialogue-20261216/Verified/First/01-typing.png) · [完整](../Builds/Dialogue-20261216/Verified/First/02-full.png) · [双行](../Builds/Dialogue-20261216/Verified/First/03-second.png) · [1600 × 1000 复访](../Builds/Dialogue-20261216/Verified/Return/13-return.png)
+- 2560 × 1440 透明窗口下已用系统鼠标核对[连续轻点](../Builds/Dialogue-20261216/Verified/Actions/06-impatient.png)、[松手](../Builds/Dialogue-20261216/Verified/Actions/08-drop.png)、[普通珠](../Builds/Dialogue-20261216/Verified/Actions/12-marble.png)、[打断冥想](../Builds/Dialogue-20261216/Context/Meditate/speech.png)、[贴脸退避](../Builds/Dialogue-20261216/Context/Idle/speech.png)和[学习投影](../Builds/Dialogue-20261216/Context/Idle/study.png)。静置、向侧边移动、快速反向拖动和松手后人偶保持连接，主缆可见弯曲。动作记录共 4065 帧，最大末端误差 0，最大臂杆弦长比 1。[画面索引](../Builds/Dialogue-20261216/motion-review.png) · [动作数据](../Builds/Dialogue-20261216/Verified/Actions/trace/arm-pose.csv) · [交互测试](../Builds/Dialogue-20261216/Verified.log) · [情境测试](../Builds/Dialogue-20261216/Context.log)
+- Unity 6000.4.8f1 Windows x64 编译和构建通过。安装前逐文件核对 187 个文件，替换后从 Iterator_Build 启动并确认窗口出现。退出日志仍有 ComputeBuffer 回收提示，旧版投影验证日志中也有同类提示。[构建](../Builds/Dialogue-20261216/build-2.log) · [安装](../Builds/Dialogue-20261216/Install.log) · [启动](../Builds/Dialogue-20261216/Installed-Player.log)

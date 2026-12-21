@@ -32,6 +32,8 @@ public sealed class SSRoomPearls : MonoBehaviour
     private Sprite bodySprite;
     private Sprite starSprite;
     private Sprite glimmerSprite;
+    private Sprite swarmerFinSprite;
+    private Sprite swarmerCapSprite;
     private string[] solidRows;
     private IteratorPearl heldPearl;
     private bool ownsPress;
@@ -50,6 +52,12 @@ public sealed class SSRoomPearls : MonoBehaviour
     internal bool HasPearls => marbles.Count > 0;
     internal int Count => marbles.Count;
     internal int HeldPearlNumber => heldPearl != null ? heldPearl.Number : 0;
+    internal IteratorPearl RoomPearl(int index) => marbles[index].Pearl;
+    internal Sprite BodySprite => bodySprite;
+    internal Sprite Highlight => starSprite;
+    internal Sprite SwarmerFinSprite => swarmerFinSprite;
+    internal Sprite SwarmerCapSprite => swarmerCapSprite;
+    internal Sprite LightSpot => glimmerSprite ??= CreateGlimmerSprite();
 
     internal Vector2 GetMarblePosition(int number) =>
         number > 0 && number <= marbles.Count && marbles[number - 1].Pearl != null
@@ -67,10 +75,17 @@ public sealed class SSRoomPearls : MonoBehaviour
         Texture2D body = Resources.Load<Texture2D>(ResourcePath + "JetFishEyeA");
         Texture2D star = Resources.Load<Texture2D>(ResourcePath + "tinyStar");
         Texture2D strip = Resources.Load<Texture2D>(ResourcePath + "Glyphs");
-        if (brain.targetCamera == null || body == null || star == null || strip == null)
+        Texture2D swarmerFin = Resources.Load<Texture2D>(ResourcePath + "deerEyeA2");
+        Texture2D swarmerCap = Resources.Load<Texture2D>(ResourcePath + "JetFishEyeB");
+        if (brain.targetCamera == null || body == null || star == null || strip == null ||
+            swarmerFin == null || swarmerCap == null)
             return;
         bodySprite = Sprite.Create(body, new Rect(0, 0, body.width, body.height), Vector2.one * 0.5f, 1f);
         starSprite = Sprite.Create(star, new Rect(0, 0, star.width, star.height), Vector2.one * 0.5f, 1f);
+        swarmerFinSprite = Sprite.Create(swarmerFin, new Rect(0, 0, swarmerFin.width, swarmerFin.height),
+            new Vector2(0f, 0.5f), 1f);
+        swarmerCapSprite = Sprite.Create(swarmerCap, new Rect(0, 0, swarmerCap.width, swarmerCap.height),
+            Vector2.one * 0.5f, 1f);
         for (int i = 0; i < glyphs.Length; i++)
             glyphs[i] = Sprite.Create(strip, new Rect(i * 15, 0, 15, 15), Vector2.zero, 1f,
                 0, SpriteMeshType.FullRect);
@@ -165,13 +180,7 @@ public sealed class SSRoomPearls : MonoBehaviour
         GameObject item = new GameObject(number == 0 ? "DataPearl" : $"PebblesPearl {number}");
         item.transform.SetParent(transform, false);
         IteratorPearl pearl = item.AddComponent<IteratorPearl>();
-        Sprite glow = null;
-        if (number == 0)
-        {
-            if (glimmerSprite == null)
-                glimmerSprite = CreateGlimmerSprite();
-            glow = glimmerSprite;
-        }
+        Sprite glow = number == 0 ? LightSpot : null;
         pearl.Initialize(position, brain.GamePixel, color, number, bodySprite, starSprite, glyph, glow);
         return pearl;
     }
@@ -199,7 +208,11 @@ public sealed class SSRoomPearls : MonoBehaviour
 
     private IteratorPearl FindPearlAt(Vector2 point)
     {
-        if (brain == null || (puppetCollider != null && puppetCollider.OverlapPoint(point)))
+        if (brain == null)
+            return null;
+        if (brain.Ambient.TryGrab(point, out IteratorPearl presented))
+            return presented;
+        if (puppetCollider != null && puppetCollider.OverlapPoint(point))
             return null;
         float closest = 12f * brain.GamePixel;
         IteratorPearl candidate = null;
@@ -254,6 +267,7 @@ public sealed class SSRoomPearls : MonoBehaviour
         if (heldPearl == null)
             return;
         ownsPress = true;
+        brain.Ambient.Interrupt(heldPearl);
         pressScreen = Input.mousePosition;
         movedPearl = false;
         grabOrigin = heldPearl.Position;
@@ -282,12 +296,18 @@ public sealed class SSRoomPearls : MonoBehaviour
             accumulator -= Tick;
             orbitCenter = Vector2.Lerp(lastOrbitCenter, newOrbitCenter,
                 1f - accumulator / Mathf.Max(Tick, deltaTime));
+            brain.Ambient.TickOrbit();
             foreach (Marble marble in marbles)
             {
                 if (marble.Pearl != null)
                 {
                     Vector2 target = GetTarget(marble, out float speed);
-                    marble.Pearl.Step(target, min, max);
+                    if (brain.Ambient.TryPearlTarget(marble.Pearl, out Vector2 inspectionPoint))
+                    {
+                        if (brain.Ambient.Orbiting) marble.Pearl.OrbitStep(inspectionPoint);
+                        else marble.Pearl.Step(inspectionPoint, min, max, true);
+                    }
+                    else marble.Pearl.Step(target, min, max);
                     marble.Angle = Mathf.Repeat(marble.Angle + speed * (marble.Circle == 0 ? 1f : -1f), 360f);
                 }
             }

@@ -53,7 +53,14 @@ public sealed class IteratorPearl : MonoBehaviour
 
     internal void Release() => Held = false;
 
-    internal void Step(Vector2? hoverTarget, Vector2 min, Vector2 max)
+    internal void OrbitStep(Vector2 target)
+    {
+        previousPosition = Position;
+        Position = Vector2.Lerp(Position, target, 0.05f);
+        velocity = Vector2.zero;
+    }
+
+    internal void Step(Vector2? hoverTarget, Vector2 min, Vector2 max, bool inspecting = false)
     {
         if (!Held)
         {
@@ -66,7 +73,16 @@ public sealed class IteratorPearl : MonoBehaviour
             if (proposed.y != Position.y)
                 velocity.y *= -0.4f;
             velocity *= 0.999f;
-            if (hoverTarget.HasValue)
+            if (inspecting && hoverTarget.HasValue)
+            {
+                Vector2 delta = hoverTarget.Value - Position;
+                float distance = delta.magnitude / pixel;
+                float acceleration = Mathf.Clamp(2f - distance / 100f, 0.5f, 2f);
+                velocity += Vector2.ClampMagnitude(delta, 40f * pixel) * (acceleration / 40f);
+                if (velocity.magnitude > 8f * pixel) velocity *= 0.5f;
+                if (distance < 40f) velocity = velocity * 0.52f + delta * 0.09f;
+            }
+            else if (hoverTarget.HasValue)
             {
                 float damping = Mathf.Lerp(0.999f, 0.9f,
                     Mathf.InverseLerp(1f, 6f, velocity.magnitude / pixel));

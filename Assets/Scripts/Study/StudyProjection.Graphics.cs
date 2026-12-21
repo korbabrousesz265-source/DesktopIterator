@@ -104,7 +104,7 @@ internal sealed partial class StudyProjection
         return new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * radius;
     }
 
-    private static Texture2D SoftSpot()
+    internal static Texture2D SoftSpot()
     {
         var texture = new Texture2D(64, 64, TextureFormat.RGBA32, false)
             { name = "Pearl falloff", wrapMode = TextureWrapMode.Clamp };
@@ -180,7 +180,7 @@ internal sealed class StudyLightFan : RawImage
     private readonly Vector2[] ends = new Vector2[BeamCount];
     private readonly Color32[] tints = new Color32[BeamCount];
 
-    internal void Project(Vector2 destination, Vector2 size, float extension, Texture2D ink)
+    internal void Project(Vector2 destination, Vector2 size, float extension, Texture2D ink, Color? tint = null)
     {
         float time = Time.unscaledTime;
         for (int i = 0; i < BeamCount; i++)
@@ -190,8 +190,9 @@ internal sealed class StudyLightFan : RawImage
             float radial = 0.15f + 0.19f * Mathf.Repeat(0.618f * i + 0.06f * Mathf.Cos(time + i), 1f);
             ends[i] = (destination + Vector2.Scale(direction, size) * radial) * extension;
             // Sample the inscription along its inner stroke to carry the ink colour into the light.
-            var sample = ink.GetPixelBilinear(0.5f + direction.x * 0.3125f, 0.5f + direction.y * 0.3125f);
-            sample = Color.Lerp(new Color32(255, 187, 102, 255), sample, sample.a * 0.5f);
+            Color sample = tint ?? ink.GetPixelBilinear(0.5f + direction.x * 0.3125f, 0.5f + direction.y * 0.3125f);
+            if (!tint.HasValue)
+                sample = Color.Lerp(new Color32(255, 187, 102, 255), sample, sample.a * 0.5f);
             sample.a = (0.058f + 0.041f * Mathf.Sin(time * 2.7f + i * 4.1f)) * extension;
             tints[i] = sample;
         }

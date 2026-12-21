@@ -36,6 +36,7 @@ public sealed partial class StudyPearlLearning : MonoBehaviour
     private bool reminderAttention;
 
     internal bool Active => held != null;
+    internal bool ReminderVisible => reminderEnds > 0f;
     internal bool ContainsPointer(Vector2 screenPoint) => view != null && view.Contains(screenPoint);
 
     private void Awake()
@@ -243,6 +244,7 @@ public sealed partial class StudyPearlLearning : MonoBehaviour
 
         RefreshPearls();
         reminderPearl = studyPearls.Find(item => item.id == queue.Cards[0].id).pearl ?? room.PickMarble();
+        brain.Ambient.Interrupt();
         visibleReminderDay = day;
         reminderEnds = Time.unscaledTime + 14f;
         reminderAttention = true;

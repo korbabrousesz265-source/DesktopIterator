@@ -108,19 +108,47 @@ internal sealed class NativeShowMedia : IDisposable
             return;
 
         float interpolation = accumulator / Step;
-        Texture2D texture = frames[frame];
+        Draw(frames[frame], Vector2.Lerp(lastPosition, position, interpolation),
+            Mathf.Lerp(lastAlpha, alpha, interpolation), 1f);
+    }
+
+    internal void EndViewing()
+    {
+        projection?.Hide();
+        if (screen != null) screen.SetActive(false);
+        if (halo != null) halo.MediaSuppressesPulses = false;
+    }
+
+    internal Vector2 ViewImage(int group, int tick, Vector2 center, Vector2 focus, float opacity,
+        float scale, bool beep)
+    {
+        if (halo != null) halo.MediaSuppressesPulses = true;
+        if (beep)
+        {
+            screen.SetActive(true);
+            PlayBeep();
+        }
+        Texture2D texture = frames[group == 2 ? 2 + tick / FrameCycle % 2 : group];
+        Vector2 world = Draw(texture, center, opacity, scale);
+        return world + focus * new Vector2(texture.width, texture.height) *
+            (scale * 2f * camera.orthographicSize / SourceViewportHeight);
+    }
+
+    private Vector2 Draw(Texture2D texture, Vector2 center, float opacity, float scale)
+    {
         // Keep the source image's aspect ratio and its camera-relative size.
         // The transparent desktop lacks the camera margin outside SS_AI.
-        float visibleHeight = Mathf.Max(SourceViewportHeight, (texture.width + 8f) / camera.aspect);
+        float visibleHeight = Mathf.Max(SourceViewportHeight / scale, (texture.width + 8f) / camera.aspect);
         Vector2 half = new Vector2(texture.width / camera.aspect, texture.height) / (2f * visibleHeight);
-        Vector2 viewport = Vector2.Lerp(lastPosition, position, interpolation) / roomSize;
+        Vector2 viewport = center / brain.RoomSizePixels;
         viewport.x = Mathf.Clamp(viewport.x, half.x, 1f - half.x);
         viewport.y = Mathf.Clamp(viewport.y, half.y, 1f - half.y);
-        Vector2 world = brain.RoomToWorld(viewport * roomSize);
+        Vector2 world = brain.RoomToWorld(viewport * brain.RoomSizePixels);
         float worldPerPixel = 2f * camera.orthographicSize / visibleHeight;
         var matrix = Matrix4x4.TRS(new Vector3(world.x, world.y, brain.transform.position.z), Quaternion.identity,
             new Vector3(texture.width * worldPerPixel, texture.height * worldPerPixel, 1f));
-        projection.Draw(texture, matrix, Mathf.Lerp(lastAlpha, alpha, interpolation));
+        projection.Draw(texture, matrix, opacity);
+        return world;
     }
 
     private void Tick(Vector2 visitor)

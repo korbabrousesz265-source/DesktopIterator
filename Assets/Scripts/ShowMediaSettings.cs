@@ -24,6 +24,10 @@ public sealed class ShowMediaSettings : MonoBehaviour
     private EventSystem eventSystem;
     private GameObject ownedEventSystem;
     private bool open;
+    private bool browsing;
+    private Vector2 browseCenter;
+    internal AmbientActivity Activities => brain.Ambient;
+    internal bool Occupied => open || (slides != null && slides.IsPlaying);
     private bool preferencesChanged;
     private int viewportWidth;
     private int viewportHeight;
@@ -75,7 +79,45 @@ public sealed class ShowMediaSettings : MonoBehaviour
             brain.ResumeAfterMeditation ? 1 : 0) != 0;
     }
 
-    public bool ContainsPointer(Vector2 screenPoint) => panel != null && panel.ContainsPointer(screenPoint);
+    public bool ContainsPointer(Vector2 screenPoint) => open && panel != null && panel.ContainsPointer(screenPoint);
+
+    internal NativeShowMedia Slides => slides ??= new NativeShowMedia(brain, pearls, arm, cable, halo);
+
+    internal Vector2 ViewingCenter()
+    {
+        Vector2 body = brain.WorldToRoom(brain.head.position);
+        Vector2 size = brain.RoomSizePixels;
+        Vector2 left = size * new Vector2(0.39f, 0.50f);
+        Vector2 right = size * new Vector2(0.64f, 0.50f);
+        Vector2 half = size * new Vector2(0.14f, 0.21f);
+        Vector2 cursor = brain.WorldToRoom(brain.CursorWorldPoint);
+        return Score(left, half, cursor, body) < Score(right, half, cursor, body) ? left : right;
+    }
+
+    internal void BeginBrowse()
+    {
+        panel ??= new ShowMediaSettingsView(this, view, brain.RoomSizePixels);
+        browsing = true;
+        PlacePanel();
+        browseCenter = position = lastPosition = targetPosition;
+        alpha = lastAlpha = accumulator = 0f;
+        MovePanel(position);
+        panel.Show();
+    }
+
+    internal Vector2 Browse(int page, Vector2 focus)
+    {
+        panel.ShowPage(page);
+        targetPosition = ClampCenter(browseCenter - focus * 0.4f);
+        return brain.RoomToWorld(position + focus);
+    }
+
+    internal void EndBrowse()
+    {
+        if (!browsing) return;
+        browsing = false;
+        panel.Hide();
+    }
 
     private void Update()
     {
@@ -84,10 +126,17 @@ public sealed class ShowMediaSettings : MonoBehaviour
             (pearls == null || pearls.Study == null || !pearls.Study.ContainsPointer(Input.mousePosition)) &&
             !Input.GetMouseButton(0) && ContainsPuppet(Input.mousePosition))
         {
-            if (open || (slides != null && slides.IsPlaying))
+            bool takeOver = browsing;
+            int page = takeOver ? panel.CurrentPage : 0;
+            Activities.Interrupt();
+            if (Occupied)
                 Close();
             else
+            {
                 Open();
+                if (takeOver)
+                    panel.ShowPage(page);
+            }
         }
         else if (!studying && Input.GetKeyDown(KeyCode.Escape))
         {
@@ -109,7 +158,7 @@ public sealed class ShowMediaSettings : MonoBehaviour
             accumulator -= Step;
             lastAlpha = alpha;
             lastPosition = position;
-            alpha = Mathf.MoveTowards(alpha, open ? 1f : 0f, 0.125f);
+            alpha = Mathf.MoveTowards(alpha, open || browsing ? 1f : 0f, 0.125f);
             // ShowMedia first interpolates toward the selected room point, then
             // adds a fixed step. The controls lock to that point once visible.
             position = Vector2.MoveTowards(Vector2.Lerp(position, targetPosition, 0.1f),
@@ -123,7 +172,7 @@ public sealed class ShowMediaSettings : MonoBehaviour
             open && shownPosition == targetPosition);
         if (open)
             brain.LookAtMedia(brain.RoomToWorld(targetPosition));
-        else if (alpha == 0f && lastAlpha == 0f)
+        else if (!browsing && alpha == 0f && lastAlpha == 0f)
             panel.Hide();
     }
 
@@ -165,14 +214,15 @@ public sealed class ShowMediaSettings : MonoBehaviour
 
     internal void Close()
     {
+        if (brain != null && brain.Ambient != null && Activities.Active)
+            Activities.Interrupt(escape: Input.GetKeyDown(KeyCode.Escape));
         slides?.Stop();
         ClosePanel();
     }
 
     internal void PlayOriginalSlides()
     {
-        slides ??= new NativeShowMedia(brain, pearls, arm, cable, halo);
-        if (slides.IsReady)
+        if (Slides.IsReady)
         {
             ClosePanel();
             slides.Play();
@@ -220,7 +270,7 @@ public sealed class ShowMediaSettings : MonoBehaviour
         screenScale = Mathf.Min(screenScale, (viewportWidth * Receiver.width - 2f * MarginX) /
             ShowMediaSettingsView.ImageSize.x, (viewportHeight * Receiver.height - 2f * MarginY) /
             ShowMediaSettingsView.ImageSize.y);
-        panel.SetScale(screenScale * 2f * view.orthographicSize / viewportHeight);
+        panel.SetScale(screenScale * (browsing ? 0.78f : 1f) * 2f * view.orthographicSize / viewportHeight);
 
         Vector2 size = brain.RoomSizePixels;
         Vector2 half = PanelSizeInRoom * 0.5f;
@@ -247,6 +297,8 @@ public sealed class ShowMediaSettings : MonoBehaviour
             }
         }
         targetPosition = best;
+        if (browsing)
+            browseCenter = best;
     }
 
     private float Score(Vector2 point, Vector2 half, Vector2 visitor, Vector2 body)

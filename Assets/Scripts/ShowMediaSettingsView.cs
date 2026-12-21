@@ -148,15 +148,27 @@ internal sealed class ShowMediaSettingsView : IDisposable
 
     private void BuildBehavior(RectTransform page, ShowMediaSettings settings)
     {
-        Stamp(page, "Circuit pictogram", diagrams, new Rect(189, 50, 128, 102),
-            new Rect(30, 79, 144, 115), Color.white);
-        DrawDiagramLink(page);
-        DrawRow(page, "冥想后恢复活动", 63);
-        BuildToggle(page, 65, () => settings.ResumeMeditation, settings.ToggleMeditation);
-        Label(page, "冥想时偶尔自行恢复活动。", 242, 105, 269, 34, 15, Muted);
-        DrawRow(page, "原版投影放映", 159);
-        BuildCommand(page, "播放", 408, 161, 103, settings.PlayOriginalSlides, out _);
-        Label(page, "用 Esc 或右键点击人偶退出放映。", 242, 202, 269, 34, 15, Muted);
+        AmbientActivity activity = settings.Activities;
+        string[] names = { "自主活动", "墙面投影", "查看设置", "珍珠互动", "珍珠放映", "应用图标", "活动音效", "神经元环绕放电", "珍珠环绕放电" };
+        for (int i = 0; i < names.Length; i++)
+        {
+            int option = i;
+            float x = i < 5 ? 0 : 264;
+            float y = 24 + (i < 5 ? i : i - 5) * 40;
+            Label(page, names[i], x, y, 138, 37, 17, Ink);
+            BuildToggle(page, y, () => activity.Enabled(option), () => activity.Toggle(option), x + 144);
+        }
+        Label(page, "活动频率", 264, 184, 136, 37, 17, Ink);
+        Text rate = null;
+        BuildCommand(page, activity.RateLabel, 408, 184, 103, () =>
+        {
+            activity.CycleRate();
+            rate.text = activity.RateLabel;
+        }, out rate);
+        Label(page, "冥想后恢复活动", 0, 232, 140, 37, 17, Ink);
+        BuildToggle(page, 232, () => settings.ResumeMeditation, settings.ToggleMeditation, 144);
+        Label(page, "原版投影放映", 264, 232, 136, 37, 17, Ink);
+        BuildCommand(page, "播放", 408, 232, 103, settings.PlayOriginalSlides, out _);
     }
 
     private void BuildDesktop(RectTransform page, ShowMediaSettings settings)
@@ -179,9 +191,9 @@ internal sealed class ShowMediaSettingsView : IDisposable
         }, out placementLabel);
     }
 
-    private void BuildToggle(RectTransform parent, float y, Func<bool> read, Action change)
+    private void BuildToggle(RectTransform parent, float y, Func<bool> read, Action change, float x = 408)
     {
-        RectTransform control = Control(parent, "Setting toggle", 408, y, 103, 37, out Button button);
+        RectTransform control = Control(parent, "Setting toggle", x, y, 103, 37, out Button button);
         DrawBrackets(control, 103, 37);
         Fill(control, "Indicator slot", 13, 14, 17, 1, Line);
         Fill(control, "Indicator slot", 13, 22, 17, 1, Line);
@@ -206,8 +218,12 @@ internal sealed class ShowMediaSettingsView : IDisposable
         }
     }
 
-    private void ShowPage(int index)
+    internal int CurrentPage { get; private set; } = -1;
+
+    internal void ShowPage(int index)
     {
+        if (CurrentPage == index) return;
+        CurrentPage = index;
         for (int i = 0; i < pages.Length; i++)
         {
             pages[i].SetActive(i == index);

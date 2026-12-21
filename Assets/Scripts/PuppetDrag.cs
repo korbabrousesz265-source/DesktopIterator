@@ -39,7 +39,9 @@ public class PuppetDrag : MonoBehaviour
 
     private void BeginDrag()
     {
-        if (isDragging || (roomPearls != null && roomPearls.OwnsPress) ||
+        // OnMouseDown can run before SSRoomPearls.Update claims the press.
+        if (isDragging || (roomPearls != null &&
+                (roomPearls.OwnsPress || roomPearls.CanGrabAt(GetCursorWorldPoint()))) ||
             (roomPearls != null && roomPearls.Study != null &&
                 (roomPearls.Study.Active || roomPearls.Study.ContainsPointer(Input.mousePosition))) ||
             (mediaSettings != null && mediaSettings.ContainsPointer(Input.mousePosition)))

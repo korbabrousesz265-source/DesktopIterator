@@ -40,7 +40,9 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     public BehaviorMode RestingMode { get; private set; } = BehaviorMode.Idle;
     public float AttentionWeight { get; private set; }
     public Vector3 GazePoint { get; private set; }
-    public bool EyesClosed => Mode == BehaviorMode.Meditate;
+    public bool EyesClosed => Mode == BehaviorMode.Meditate || (Ambient != null && Ambient.Thinking);
+    internal AmbientActivity Ambient { get; private set; }
+    internal IteratorPearl ObservedPearl => observedPearl;
     public bool IsBeingDragged { get; private set; }
     internal bool ReactToPointer { get; private set; } = true;
     internal bool ResumeAfterMeditation
@@ -106,6 +108,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
             targetCamera = Camera.main;
 
         roomPearls = GetComponent<SSRoomPearls>();
+        Ambient = gameObject.AddComponent<AmbientActivity>();
         RestingMode = Random.value < 0.5f ? BehaviorMode.Meditate : BehaviorMode.Idle;
         Mode = RestingMode;
         pearlObservationAngle = Random.Range(0f, 360f);
@@ -125,6 +128,18 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
         if (Mode == BehaviorMode.ShowMedia)
             return;
+
+        if (Ambient.Active && !IsBeingDragged)
+        {
+            movementAccumulator += Mathf.Min(Time.deltaTime, 0.1f);
+            while (movementAccumulator >= 1f / SourceTicksPerSecond)
+            {
+                movementAccumulator -= 1f / SourceTicksPerSecond;
+                AdvanceRoomPath();
+            }
+            LookAtMedia(Ambient.Focus);
+            return;
+        }
 
         if (syncAfterDrag)
         {
@@ -193,6 +208,7 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
     public void BeginManualDrag()
     {
+        Ambient.Interrupt();
         syncAfterDrag = false;
         IsBeingDragged = true;
         manualReplanTimer = 0f;
@@ -224,6 +240,8 @@ public sealed class SSOraclePetBrain : MonoBehaviour
 
     internal void SetShowMedia(bool showing)
     {
+        if (showing)
+            Ambient.Interrupt();
         HoldCurrentPosition();
         observedPearl = null;
         approachPending = encounterHandled = retreatUsed = false;
@@ -241,6 +259,29 @@ public sealed class SSOraclePetBrain : MonoBehaviour
     {
         GazePoint = position;
         AttentionWeight = Mathf.MoveTowards(AttentionWeight, 0.65f, Time.unscaledDeltaTime * 4f);
+    }
+
+    internal void StartViewing()
+    {
+        observedPearl = null;
+        HoldCurrentPosition();
+        arm?.HoldBodyAtCurrentPosition();
+    }
+
+    internal void AdjustViewingPosition(Vector2 target)
+    {
+        Vector2 delta = target - (Vector2)transform.position;
+        if (delta.sqrMagnitude > 0.01f)
+            SetNewDestination(target, delta);
+    }
+
+    internal void FinishViewing(IteratorPearl taken)
+    {
+        HoldCurrentPosition();
+        arm?.HoldBodyAtCurrentPosition();
+        resumeAmbientTimer = 0.7f;
+        returningFromPoint = taken != null ? taken.Position : (Vector2)GazePoint;
+        attentionReturnTimer = returnDuration;
     }
 
     internal void AdvanceShowMediaMovement(Vector2? destination)
@@ -428,6 +469,11 @@ public sealed class SSOraclePetBrain : MonoBehaviour
             targetWeight = 0f;
             if (Mode == BehaviorMode.Meditate)
                 restingGaze += Vector3.down * (40f * GamePixel);
+            else if (Ambient.FollowingTaken)
+            {
+                restingGaze = Ambient.TakenPosition;
+                targetWeight = 1f;
+            }
             else if (cursorNearby && !retreatUsed)
             {
                 restingGaze = cursorPoint;

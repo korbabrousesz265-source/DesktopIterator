@@ -171,7 +171,7 @@ public class PreviewCapture : MonoBehaviour
             if (sequenceInterval > 0f)
             {
                 poseTrace = File.CreateText(Path.Combine(outputDirectory, "arm-pose.csv"));
-                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging,roomPearls,observedPearl,heldPearl,pearl30X,pearl30Y,haloX,haloY,haloScale,crossingRoute,routeDirection,requestedPuppetX,requestedPuppetY,bodyReachProjections,renderReachCorrections");
+                poseTrace.WriteLine("time,screenshot,track,contactX,contactY,socketError,maxChordRatio,jointPositions,mode,bodyX,bodyY,headX,headY,cursorX,cursorY,destinationX,destinationY,attention,settledSeconds,carriageMoving,dragging,roomPearls,observedPearl,heldPearl,pearl30X,pearl30Y,haloX,haloY,haloScale,crossingRoute,routeDirection,requestedPuppetX,requestedPuppetY,bodyReachProjections,renderReachCorrections,activity,activePearl,activeX,activeY,eyesClosed,lastDraw");
                 poseTrace.Flush();
             }
         }
@@ -205,6 +205,20 @@ public class PreviewCapture : MonoBehaviour
         roomPearls = FindAnyObjectByType<SSRoomPearls>();
         if (previewRestingMode.HasValue && brain != null)
             brain.SetPreviewRestingMode(previewRestingMode.Value);
+        string[] args = Environment.GetCommandLineArgs();
+        int activityIndex = Array.IndexOf(args, "-previewActivity");
+        if (activityIndex >= 0 && activityIndex + 1 < args.Length && brain != null &&
+            Enum.TryParse(args[activityIndex + 1], out AmbientActivity.Activity activity))
+        {
+            if (!previewRestingMode.HasValue)
+                brain.SetPreviewRestingMode(SSOraclePetBrain.BehaviorMode.Idle);
+            int numberIndex = Array.IndexOf(args, "-previewPearl");
+            int number = 0;
+            if (numberIndex >= 0 && numberIndex + 1 < args.Length)
+                int.TryParse(args[numberIndex + 1], out number);
+            brain.Ambient.Preview(activity, Array.IndexOf(args, "-previewTag") >= 0 ||
+                Array.IndexOf(args, "-previewDischarge") >= 0, number, Array.IndexOf(args, "-previewSound") >= 0);
+        }
         if (brainRouteStart.HasValue && brainRouteDestination.HasValue && brain != null)
             brain.SetPreviewRoute(brainRouteStart.Value, brainRouteDestination.Value);
         if (previewCursorOffset.HasValue && brain != null && brain.targetCamera != null)
@@ -346,8 +360,11 @@ public class PreviewCapture : MonoBehaviour
         Vector2 requestedPuppet = puppetPosition ?? Vector2.zero;
         string pointText = string.Join("|", Array.ConvertAll(points,
             point => FormattableString.Invariant($"{point.x:F5} {point.y:F5}")));
+        AmbientActivity ambient = brain != null ? brain.Ambient : null;
+        IteratorPearl active = ambient?.CurrentPearl;
+        Vector2 presented = active != null ? (Vector2)active.transform.position : Vector2.zero;
         poseTrace.WriteLine(FormattableString.Invariant(
-            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging},{roomPearlCount},{observedPearl},{heldPearl},{pearl30.x:F5},{pearl30.y:F5},{haloCenter.x:F5},{haloCenter.y:F5},{haloScale:F5},{arm.IsCrossingRoute},{arm.CrossingRouteDirection},{requestedPuppet.x:F5},{requestedPuppet.y:F5},{arm.BodyReachProjectionCount},{arm.RenderReachCorrectionCount}"));
+            $"{elapsed:F5},{screenshot},{arm.RenderTrackPosition:F5},{contact.x:F5},{contact.y:F5},{socketError:F5},{maxRatio:F5},{pointText},{mode},{body.x:F5},{body.y:F5},{head.x:F5},{head.y:F5},{cursor.x:F5},{cursor.y:F5},{destination.x:F5},{destination.y:F5},{attention:F5},{settled:F5},{arm.IsCarriageMoving},{dragging},{roomPearlCount},{observedPearl},{heldPearl},{pearl30.x:F5},{pearl30.y:F5},{haloCenter.x:F5},{haloCenter.y:F5},{haloScale:F5},{arm.IsCrossingRoute},{arm.CrossingRouteDirection},{requestedPuppet.x:F5},{requestedPuppet.y:F5},{arm.BodyReachProjectionCount},{arm.RenderReachCorrectionCount},{ambient?.CurrentActivity},{active?.Number ?? 0},{presented.x:F5},{presented.y:F5},{brain != null && brain.EyesClosed},{ambient?.LastDraw:F5}"));
         if (elapsed >= nextPoseFlush)
         {
             poseTrace.Flush();

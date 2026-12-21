@@ -137,7 +137,7 @@ internal sealed partial class StudyProjection
             revealedAnswer.alpha = EasePhase(Time.unscaledTime - answerRevealTime, 0, 0.12f);
     }
 
-    private static Vector2 ProjectionCenter(Vector2 pearl, Vector2 puppet, float scale)
+    internal static Vector2 ProjectionCenter(Vector2 pearl, Vector2 puppet, float scale)
     {
         Vector2 padding = Size * (scale * 0.5f) + Vector2.one * 12;
         float side = puppet.x < Screen.width * 0.5f ? 1 : -1;

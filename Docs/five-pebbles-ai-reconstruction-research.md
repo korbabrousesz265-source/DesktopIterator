@@ -1,6 +1,51 @@
 # Five Pebbles 人偶 AI 行为源码调研
 
-调查日期：2026-12-01  
+## Watcher 本机播放与珍珠放电
+
+本机 Rain World v1.11.8 的既有 REA 成员证据 `ev_927ce1eee5dc73ee4ea400ba0e43ee0740f0ed66266a85bcd9668b5f737b7a22` 与本地 ILSpy 方法体对照了 `Watcher.PearlContent`、`PearlReader`、`SLOracleBehavior`、`OracleSwarmer`、`Spark` 和 `ElectricDeath.SparkFlash`。Saint 冥想使用七颗 `SLOracleSwarmer`；每颗按 90±20 游戏像素半径、40 Hz、每步 5% 追随运动，120 tick 后按 0.0015/tick 放电概率触发，ping 冷却 40 tick。放电复用 `ElectricDeath.SparkFlash` 的绿色三层光、随机三角火花和青色爆闪。房间珍珠环绕放电是桌面版新增的行为路由：每次选择五颗未被拿起的房间珠，使用同一轨道参数与原版 `SparkFlash` 表现；原版证据没有“控制珍珠并放电”的独立 AI 状态。神经元外观直接使用本机游戏中的 `JetFishEyeA`、`deerEyeA2` 和 `JetFishEyeB` 图片资源；`Futile_White` 是纯白底图，桌面版用柔光纹理及 `OracleElectricFlash.shader` 适配房间光效，不声称 Unity 材质逐像素等同。连续 Saint 实机帧尚缺。
+
+### 2026-12-21 · 神经元环绕与珍珠放电
+
+- 神经元活动独立生成七个 swarmer 视觉代理，沿用 Saint 版 `SLOracleBehavior.Move()` 的正弦/余弦半径、环绕相位和 0.05 平滑跟随；`OracleSwarmer.DrawSprites()` 的部件定位、摆动公式和原图也映射到桌面渲染。120 tick 后每个对象各自抽取放电，触发点由当前位置确定；一次触发后 ping 置 40。此活动闭眼凝视人偶下方，抓取仍可中断，不依赖房间珍珠选择。
+- 珍珠放电选择五颗房间珠，让它们按同一轨道方式运动并从各自当前位置触发放电。原有珍珠检查、放映与投影流程继续分开。右键菜单新增“神经元环绕放电”和“珍珠环绕放电”两个独立开关。
+- `JetFishEyeA`、`deerEyeA2` 和 `JetFishEyeB` 图片取自本机 Rain World 安装。爆闪 tick、life、尺寸、绿火花速度/重力/寿命/拖尾及 cyan `ExplosionLight` 半径依照本机程序集方法体实现；透明桌面没有原版房间 terrain/lightmap，三层游戏 shader 以 `OracleElectricFlash.shader` 适配，不能称为原版材质逐像素复用。REA MCP 本轮两次返回 `Transport closed`；本轮使用已有 REA 证据与本机 ILSpy 方法体，不把连接失败描述为重新验证成功。
+
+播放优先读取用户的 PearlContent，再查本机 Steam 库。使用安装目录的只读脚本、图片和音频接口，发布包不包含 DLC 文件。校对矩形双端坐标、逐层播放时钟、图集、文字及静音波形。以四个固定珠号逐项检查播放，随后检查环绕、闪光、中断与回轨。
+
+## 桌面静置活动 · 实现设计
+
+参考 Rain World v1.11.8，REA 程序集摘要 `ev_099bc64d2b10c51a285c2ba1d187cfa7080b0798a11cdb5ff3321ef7d89dbe62`，成员摘要 `ev_7ce1fea6a49e03944049cc9a359df444c368d5d6a81e29873951eea6b23fe96a`。本次选择七个类型，全部匹配，186 个方法。静态证据确认 [DM_AI 标记事件](../Builds/Research-FivePebbles-20261201/SSOracleBehavior.cs.txt#L206) 的 120 次更新、珠心 FlatLight 和 20 个火花。定向激光仍待实机核对。参照 [SS 投影选点](showmedia-settings-concept.md)、[Watcher 实机位置与图层](watcher-pearl-visual-research.md)、[学习投影](study-pearl-projection.md)。
+
+Watcher 在 WAUA_PEARL 的 22:26:12、15、25 截图显示右下发射点稳定，左上图案变化，边缘有碎纹。桌面以手中或悬浮的珠心替换夹爪锚点。[桌面动作参照](../Builds/Dialogue-20261216/motion-review.png) 中人偶在臂端，底座贴屏幕边缘，主缆独立从下边引出。原版无人观看和皓月处理信物的连续帧仍缺。已有桌面图像负责墙面内容，前景复用 StudyPearlLight 和 20 束光；外部内容由用户素材目录提供。
+
+输入静止 10 秒后才从 Idle 启动，保留冥想恢复偏好。普通观察、墙面、检查、珍珠投影、菜单的权重为 45/20/15/15/5。禁用类别跳过并按剩余总数抽选。特殊活动后冷却 30–90 秒，低、标准、高分别乘 2、1、0.5。一次活动串接 2–4 个动作，注视先于移动，思考时闭眼 2–5 秒。墙面 15–40 秒，菜单 8–20 秒，只读且允许穿透。房间珠沿用编号，20 个档案槽按四组各五颗、9 个快捷方式槽和 9 个前台应用槽，头部轨道珠只供手动拾取。每次观看固定内容，历史随进程释放。
+
+手动操作优先。右键接管设置，拖拽立刻移交控制，任意珠递交进入今日页。仅匹配的学习珠传入优先卡片。提醒与学习避让自主活动，自主动作通过凝视与姿势表达。验收覆盖静置、侧移、停稳、抢珠、还珠、快速拖拽、手动入口和窗口边界。
+
+### 2026-12-20 · 桌面实现和实测
+
+[AmbientActivity](../Assets/Scripts/AmbientActivity.cs) 在珍珠输入之后、脑部移动之前处理静置、冷却和中断。静置计时使用 Windows 最后输入时间，首次抽到普通观察时也进入冷却。冥想期间停抽。右键人偶 → 行为可以调节三档频率和七个开关，活动音效默认关闭。原有对白逻辑独立运行。自动浏览和抽选权重属于桌面交互设计。
+
+- [NativeShowMedia](../Assets/Scripts/NativeShowMedia.cs) 读取项目已有的 aiimg1、aiimg2、aiimg3a、aiimg3b 和 SS_AI 深度图，第三组每 15 tick 切帧。屏幕取景按相机高度和宽高比夹在可见区域内。局部注视点、停顿和小幅换位由桌面调度器控制。手动右键接管保留只读浏览时的页签。
+- [SSRoomPearls](../Assets/Scripts/SSRoomPearls.cs) 保持原有轨道时钟，暂时将目标改为掌心或头侧。松手后回轨。抓取优先级同时覆盖 PuppetDrag.OnMouseDown 和逐帧输入。[PearlMark](../Assets/Scripts/PearlMark.cs) 参照 [OracleGraphics](../Builds/Research-FivePebbles-20261201/OracleGraphics.cs.txt#L2123) 中的缩放和透明度曲线，复用已有光斑和星点。三秒后发散 20 个粒子。材质和粒子轨迹仍有差异。信物专属全息图没有移植到普通珠。
+- [AmbientPearlDisplay](../Assets/Scripts/AmbientPearlDisplay.cs) 复用学习投影材质和光束。[DesktopPearlIcons](../Assets/Scripts/DesktopPearlIcons.cs) 读取桌面快捷方式指向的本地 exe 图标或当前前台窗口图标，前台图标缺失时回到桌面列表。只读取图标，不启动应用。21–29 号为桌面槽，30–38 号为前台槽。
+- [PearlProgram](../Assets/Scripts/PearlProgram.cs) 只查找播放器同级的 `PearlContent`，并按同目录 PNG 和 16 位 PCM WAV 的约定读取关联资源。1–20 号按编号循环映射，1–8 号只手动拾取。文字层依赖配套栅格图，部分时间指令仍为近似，holdpoint 尚未执行。缺文件跳过。只用[临时测试图](../Builds/AmbientActivities/ReaderTest/probe.png)验证读取和绘制，已移出发布目录。
+- 本机 Steam Build 22785462 已安装 Watcher。[脚本目录](D:/SteamLibrary/steamapps/common/Rain%20World/RainWorld_Data/StreamingAssets/mods/watcher/pearls/) 的 22 个 TXT 中包含 `calibration_sequence.txt`、`waua.txt`、`hi.txt`、`audio_jam1.txt`。[图像目录](D:/SteamLibrary/steamapps/common/Rain%20World/RainWorld_Data/StreamingAssets/mods/watcher/pearlslides/) 有 39 个 PNG。四组脚本均有声音指令。现有桌宠没有扫描 Steam 安装位置，正式包也没有 `PearlContent`。四组原版内容均未在桌宠中验证播放。
+
+Windows 透明窗口实测，2560 × 1440。除静置测试外可用 `-previewCapture 路径 -previewSequence 2 -previewDelay 38 -previewActivity Wall` 定向检查，也可换为 Menu、Inspect 或 Project。用 `-previewPearl 21` 固定编号，Inspect 配合 `-previewTag` 检查标记。
+
+| 项目 | 实测结果 |
+| --- | --- |
+| 静置 | 仅指定 Idle，首次抽选在 10.00391 秒，打开[只读菜单](../Builds/AmbientActivities/QuietFinal/after.png)。[轨迹](../Builds/AmbientActivities/QuietFinal/trace/arm-pose.csv) |
+| 墙面和设置 | [初始图](../Builds/AmbientActivities/WallFinal/open.png) → [移位、闭眼](../Builds/AmbientActivities/WallFinal/move.png)，闭眼从 6.719 秒开始。[接管行为页](../Builds/AmbientActivities/MenuVerify/manual-takeover.png) → [Esc 关闭](../Builds/AmbientActivities/MenuVerify/closed.png) |
+| 珍珠 | 30 号珠[光斑](../Builds/AmbientActivities/MarkFinal/light.png) → [火花](../Builds/AmbientActivities/MarkFinal/sparks.png)，闭眼区间 2.405–5.407 秒。21 号珠[图标放映](../Builds/AmbientActivities/GrabFinal/show.png) → [抢珠](../Builds/AmbientActivities/GrabFinal/taken.png) → [今日复习](../Builds/AmbientActivities/GrabFinal/study.png) → [收起](../Builds/AmbientActivities/GrabFinal/returned.png) |
+| 侧移和快速拖拽 | [静置](../Builds/AmbientActivities/DragFinal/idle.png) → [侧移](../Builds/AmbientActivities/DragFinal/moving.png) → [停稳](../Builds/AmbientActivities/DragFinal/settled.png) → [反向拖动](../Builds/AmbientActivities/DragFinal/reverse.png) → [松手](../Builds/AmbientActivities/DragFinal/rest.png)。底座沿下沿移动，末端保持连接，主缆有余量并出现回环。[1558 帧记录](../Builds/AmbientActivities/DragFinal/trace/arm-pose.csv) 中 socketError 最大 0，maxChordRatio 最大 1。 |
+
+Unity 6000.4.8f1 [编译和构建记录](../Builds/AmbientActivities/Build-IteratorAmbient_20261220_181228.log)。[比对 187 个文件](../Builds/AmbientActivities/Install.log)后从 Iterator_Build [启动复测](../Builds/AmbientActivities/Installed/wall.png)。[退出日志](../Builds/AmbientActivities/Installed/Player.log) 有 ComputeBuffer 由垃圾回收器释放的警告，来源待定位。
+
+## 原版调查
+
+调查日期：2026-12-01
 目标：Rain World v1.11.8 的 Steam 安装版 `Assembly-CSharp.dll`   
 SHA-256：`b6be1d4e18ce219d21091b51564cb6a11c1e4106b41de903eb8e58849cb16fdb`  
 MVID：`90dcf104-fbdf-4d42-b147-5089d56af681`  

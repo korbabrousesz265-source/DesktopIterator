@@ -113,6 +113,11 @@ public class PuppetAnimator : MonoBehaviour
 
         float breath = Mathf.Sin(Time.time * floatSpeed) * floatAmplitude;
         Vector3 floatOffset = Vector3.up * breath;
+        if (attentionBrain != null && attentionBrain.Ambient.Thinking)
+        {
+            lookDirection = Vector3.down;
+            floatOffset -= Vector3.right * (Mathf.Sign(attentionBrain.GazePoint.x - head.position.x) * Pixel(2f));
+        }
 
         body.localPosition = Vector3.Lerp(
             body.localPosition,
@@ -235,6 +240,11 @@ public class PuppetAnimator : MonoBehaviour
         velocity.y -= Pixel(0.5f);
         velocity += down * Pixel(0.3f);
         velocity += downPerpendicular * Pixel(0.3f * (side == 0 ? -1f : 1f));
+        if (attentionBrain != null && attentionBrain.Ambient.TryHandTarget(side, out Vector2 target))
+        {
+            Vector2 reach = bodyPosition + Vector2.ClampMagnitude(target - bodyPosition, Pixel(15f));
+            velocity = velocity * 0.48f + (reach - position) * 0.18f;
+        }
     }
 
     private static void ConnectHandToBody(ref Vector2 position, ref Vector2 velocity,

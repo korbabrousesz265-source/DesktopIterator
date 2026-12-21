@@ -71,6 +71,8 @@ Shader "DesktopIterator/StudyPearlLight"
                 q.y -= _Geometry.z * _Phase.z;
                 float2 uv = .5 + q / (2.0 * _Geometry.w);
                 half4 ink = tex2D(_MainTex, uv);
+                // Keep opaque edge texels from stretching across the halo.
+                ink.a *= 1.0 - smoothstep(.495, .5, max(abs(uv.x - .5), abs(uv.y - .5)));
                 half3 halo = tex2Dlod(_MainTex, float4(uv, 0, 3)).rgb * .38
                            + tex2Dlod(_MainTex, float4(uv, 0, 5)).rgb * .24;
                 float visibility = 1.0 - smoothstep(.48, .98, r);
